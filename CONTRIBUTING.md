@@ -94,6 +94,22 @@ comment as `(Caplan eq. 2.17)`.
   metric (edge lengths in `[1/2, 2]`); larger steps are limited (Alg. 3.7, p. 60, `href = 2`) and reached over several
   adaptations.
 
+**Deviations from the thesis** (each with its reason; keep this list complete):
+
+- Splits reject new edges shorter than the shortest edge of the mesh clamped to `[1/2, √2/2]`. Alg. 3.5 (lines 1–3)
+  clamps from below only; taken literally, a mesh without short edges could never be refined, since no edge shorter
+  than twice the shortest one could be split. The upper bound is the lower end of the quasi-unit range (eq. 2.16).
+- The quality floor of splits (Alg. 3.5, line 27; the worst quality of the mesh) can be overridden: without swaps it
+  blocks almost all refinement of quality-uniform meshes. The schedule decides; the default is the thesis rule.
+- The unit vector `e` of eq. 3.10 is the edge vector divided by its metric length: a step of `ω` is then measured in
+  the local mesh size, not in absolute units.
+- Geometric fidelity is checked by conservation (volume per cell tag, measure per surface), not by projection onto
+  the geometry; cavities of one cell tag without ghosts skip it, since a visible star fills them exactly. A star that
+  would turn a ghost into a real simplex (`p` beyond the boundary) is rejected.
+- A star whose facets cannot be matched (`connect!`, the cache rule of p. 49) is rejected and counted in
+  `Workspace.inconsistent`, not raised as an error: it cannot occur in a valid state after Proposition 1, so tests
+  require the count to stay zero, but a bug must not abort an adaptation.
+
 ## Data layout
 
 `Adaptation{d,N,T}` (internal, `N = d + 1`) holds the working mesh. Removed items are tombstoned and their slots reused
@@ -114,8 +130,12 @@ through free lists; output compacts and renumbers.
   permutation). Insertion replaces, in each simplex of `C` that owns a facet of `∂C`, the vertex opposite that facet
   by `p`; this keeps the orientation consistent without any case for ghosts, and a new real simplex is valid iff its
   volume is positive (visibility).
-- **Scratch:** cavity, cavity boundary, inserted star, ball of `p` and an edge list live in reusable buffers. Visited
-  marks are epoch stamps (`Vector{UInt32}`, one per simplex and per vertex), so nothing is cleared between operations.
+- **Scratch:** cavity, cavity boundary, inserted star, ball of `p` and edge lists live in a `Workspace`, one per
+  (future) worker, passed explicitly to every kernel and operator; nothing scratch is stored in `Adaptation`. Visited
+  marks are epoch stamps (`Marks`), so nothing is cleared between operations. Slots are created and freed only through
+  `newcell!`, `newvertex!`, `freecell!` and `freevertex!`, so that per-worker slot pools can replace the shared free
+  lists. A mesh change goes only through `apply!` (topology) or `relocate!` (smoothing), each after a valid
+  `evaluate` of the same re-insertion vertex.
 - **Tags through operators:** each facet of `∂C` belongs to exactly one simplex of `C`, and the simplex inserted on it
   inherits that simplex's tag. This one rule carries cell tags and boundary tags (via ghosts) through every operator.
 
@@ -144,9 +164,10 @@ through free lists; output compacts and renumbers.
 - **Classification:** each vertex gets the set of surfaces of its incident boundary and interface facets: empty in the
   interior, one surface on a face, two or more on a ridge or corner. Sets are interned to `Int32` ids in `geo`. A
   vertex on `d` or more surfaces, or one the user marks, is a corner and is `frozen`.
-- **Hierarchy rule** (our discrete form of Caplan's geometry hierarchy, Sect. 3.3, pp. 51–52): a vertex `v` may be removed by collapsing onto `w` only if `set(v) ⊆ set(w)` and the edge lies
-  on all surfaces of `set(v)`; a new vertex on an edge gets the intersection of its end points' sets restricted to
-  the surfaces that contain the edge. Smoothing moves a vertex only within its surfaces.
+- **Hierarchy rule** (our discrete form of Caplan's geometry hierarchy, Sect. 3.3, pp. 51–52): a vertex `v` may be
+  removed by collapsing onto `w` only if `set(v) ⊆ set(w)` and the edge lies on all surfaces of `set(v)`. A new vertex
+  on an edge lies on the surfaces that contain the edge (those of the boundary and interface facets of its shell that
+  contain it). Smoothing moves a vertex only within its surfaces: it uses only neighbors whose set contains its own.
 - **Geometry:** for a planar tag, staying on the tag's facets keeps the boundary exact. Curved tags need
   `project(tag, x)`, a user function that returns the closest point on that surface; ridges are handled by projecting
   alternately until converged. Without it, curved boundaries keep the input polygon (no geometry error is introduced,
@@ -192,7 +213,11 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
 2. **Operators:** cavity kernel with Proposition 1, smoothing, collapse, split, edge and facet swaps; the schedule of
    Alg. 3.6; `adapt` on planar boundaries; tests in `d = 2, 3, 4`.
 3. **Performance:** allocation-free kernels, profiling, the throughput gate; edge lists without sorting where
-   possible.
+   possible. Known costs (2026-11-05): passes re-evaluate rejected edges in every repeat (the √2 split pass on the 4D
+   benchmark spends most of its time there; remember rejections until the shell changes); `longedges!` builds a ball
+   per vertex; surface lookups are linear searches in `a.surfaces`. Before threading: `edgegeo!` may append to the
+   shared `a.geosets`, and `locate` uses a deterministic walk that can cycle on non-Delaunay meshes (bounded by
+   `MAXWALK`; a stochastic walk terminates).
 4. **Metric utilities** and `extrude`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. Later, by demand: curved boundaries through `project`, parallel adaptation (partitioned, interfaces frozen and

@@ -80,16 +80,16 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVect
     length(facet_tags) == length(facets) || throw(ArgumentError("one tag per facet needed"))
     M = map(metric) do m
         m = SMatrix{d,d,T}(m)
-        m ≈ m' && all(>(0), symeigen((m + m') / 2)[1]) || throw(ArgumentError("metrics must be symmetric positive definite"))
+        m ≈ m' && all(>(0), symeigen((m + m') / 2)[1]) ||
+            throw(ArgumentError("metrics must be symmetric positive definite"))
         (m + m') / 2
     end
 
     # orient the input simplices positively
     rc = map(cells) do c
         all(v -> 1 <= v <= nv, c) || throw(ArgumentError("cell $c refers to a vertex outside 1:$nv"))
-        v = volume(x[c])
-        h = maximum(norm(x[c[i]] - x[c[j]]) for j in 2:N for i in 1:j-1)
-        abs(v) > 1e-12 * h^d || throw(ArgumentError("degenerate cell $c"))
+        v = normvolume(x[c])
+        abs(v) > VISTOL || throw(ArgumentError("degenerate cell $c"))
         v > 0 ? c : swapat(c, 1, 2)
     end
     bnbr = neighbors(rc)
@@ -124,21 +124,29 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVect
     geo = Int32.(indexin(sets, geosets))
     frozen = BitVector(frozen) .| (length.(sets) .>= d)
 
-    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, frozen, cs, nbr, tag, Int32[], Int32[], surfaces,
-                                geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
+    # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
+    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, frozen, cs, nbr, tag, Int32[], Int32[],
+                                surfaces, geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)
     append!(a.surfmeasure, sm)
     return a
 end
 
+# key of the surface carried by a facet between simplices with tags ta, tb that are ghosts if ga, gb; or nothing
+function surfacebetween(ta, ga, tb, gb)
+    ga && gb && return nothing                   # only facets containing the ghost vertex
+    ga && return (BOUNDARY, ta)
+    gb && return (BOUNDARY, tb)
+    ta == tb && return nothing
+    return minmax(ta, tb)
+end
+
 # key of the surface carried by the facet opposite local vertex i of simplex k, or nothing
 function surfacekey(cells, nbr, tag, k, i)
     c, l = cells[k], nbr[k][i]
     isghost(c) && return nothing                 # facets of ghosts are seen from the real side
-    isghost(cells[l]) && return (BOUNDARY, tag[l])
-    tag[k] == tag[l] && return nothing
-    return minmax(tag[k], tag[l])
+    return surfacebetween(tag[k], false, tag[l], isghost(cells[l]))
 end
 
 # surfaces of every vertex from the boundary and interface facets incident to it; `surfaces` is the surface list
@@ -234,7 +242,8 @@ function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
     for v in 1:nv
         k = a.vcell[v]
         k == 0 && continue
-        live[k] && !isghost(a.cells[k]) && v in a.cells[k] || bad("vcell of vertex $v is $k, a simplex not containing it")
+        live[k] && !isghost(a.cells[k]) && v in a.cells[k] ||
+            bad("vcell of vertex $v is $k, which is no live real simplex containing it")
     end
     cm, sm = measures(a)
     for (t, m) in a.cellmeasure

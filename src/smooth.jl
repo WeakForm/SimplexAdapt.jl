@@ -1,0 +1,50 @@
+# Vertex smoothing (Caplan Alg. 3.1 and eq. 3.10, pp. 50, 52–54): the ball of a vertex, re-inserted from the moved
+# vertex. Design: CONTRIBUTING.md, "Method", "Boundaries".
+
+"""
+    smoothvertex!(ws, a, p; ω = 0.2) -> Bool
+
+Move vertex `p` by the edge forces of Caplan eq. 3.10 with relaxation `ω`, using only the edges to neighbors whose
+surface set contains that of `p` (Caplan p. 52), so that `p` moves within its planar surfaces. Accepted if the ball
+of `p` stays visible and geometry-conserving (see `evaluate`); the metric is re-interpolated at the new position.
+Frozen vertices never move. The topology is not modified (Caplan Alg. 3.1): the star of `p` is its ball.
+"""
+function smoothvertex!(ws::Workspace, a::Adaptation{d,N,T}, p; ω = T(0.2)) where {d,N,T}
+    a.frozen[p] && return false
+    ball!(ws.cavity, ws, a, p)
+    xp, Mp, gp = a.x[p], a.M[p], a.geosets[a.geo[p]]
+    reset!(ws.vmarks, length(a.x))
+    Δ = zero(SVector{d,T})
+    for k in ws.cavity, q in a.cells[k]
+        (q == 0 || q == p || ismarked(ws.vmarks, q)) && continue
+        mark!(ws.vmarks, q)
+        a.geo[q] == a.geo[p] || gp ⊆ a.geosets[a.geo[q]] || continue
+        e = xp - a.x[q]
+        ℓ = edgelength(Mp, a.M[q], e)
+        Δ += (1 - ℓ^4) * exp(-ℓ^4) * e / ℓ                   # e / ℓ: the unit vector of the edge in the metric
+    end
+    x̃ = xp + ω * Δ                                           # (Caplan eq. 3.10)
+    x̃ == xp && return false
+    M̃, bk = interpolatemetric(a, x̃, p, p)
+    cavity!(ws, a)
+    evaluate(ws, a, p, x̃, M̃).valid || return false
+    relocate!(ws, a, p, x̃, M̃, bk)
+    return true
+end
+
+"""
+    smoothvertices!(ws, a; ω = 0.2, debug = false) -> number of moved vertices
+
+One smoothing pass over all vertices (Caplan Alg. 3.1). With `debug`, the state is checked after every move.
+"""
+function smoothvertices!(ws::Workspace, a::Adaptation{d,N,T}; ω = T(0.2), debug = false) where {d,N,T}
+    n = 0
+    for p in eachindex(a.x)
+        a.vcell[p] == 0 && continue
+        if smoothvertex!(ws, a, p; ω)
+            n += 1
+            debug && check(a)
+        end
+    end
+    return n
+end

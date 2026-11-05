@@ -1,5 +1,7 @@
 using SimplexAdapt, StaticArrays, LinearAlgebra, Random, Test
 using SimplexAdapt: Adaptation, check, extract, symeigen, spdlog, spdexp, edgelength, volume, quality, elementmetric
+using SimplexAdapt: Workspace, ball!, shell!, cavity!, star!, isunique, evaluate, apply!, nextvertex, isfree, isghost,
+                    locate, interpolatemetric, splitedge!, splitedges!, smoothvertex!, smoothvertices!
 
 include("meshes.jl")
 
@@ -30,8 +32,9 @@ end
         Mp, Mq, e = randspd(rng, d), randspd(rng, d), @SVector(randn(rng, d))
         @test edgelength(Mp, Mp, e) ≈ sqrt(e' * Mp * e)
         @test edgelength(Mp, Mq, e) ≈ edgelength(Mq, Mp, -e)
-        @test edgelength(Mp, Mp * (1 + 1e-6), e) ≈ sqrt(e' * Mp * e) * (1 + 0.25e-6) rtol = 1e-9   # mean of ℓ, ℓ(1 + 5e-7)
-        @test edgelength(Mp, 4Mp, e) ≈ sqrt(e' * Mp * e) / log(2)                                  # (2ℓ - ℓ) / log 2
+        # the logarithmic mean of ℓ and ℓ(1 + 5e-7), and of ℓ and 2ℓ
+        @test edgelength(Mp, Mp * (1 + 1e-6), e) ≈ sqrt(e' * Mp * e) * (1 + 0.25e-6) rtol = 1e-9
+        @test edgelength(Mp, 4Mp, e) ≈ sqrt(e' * Mp * e) / log(2)
         # quality: 1 for the unit regular simplex, invariant under affine maps with the matching metric
         xs = regularsimplex(d)
         @test quality(xs, SMatrix{d,d}(1.0I)) ≈ 1
@@ -50,7 +53,7 @@ end
         x, cells, facets, facet_tags = kuhn(n, d)
         I_d = SMatrix{d,d}(1.0I)
         metric = fill(I_d, length(x))
-        a = Adaptation(x, shuffle(Xoshiro(1), cells), metric; facets, facet_tags)   # orientation of the input is irrelevant
+        a = Adaptation(x, shuffle(Xoshiro(1), cells), metric; facets, facet_tags)   # input orientation is irrelevant
         @test check(a)
         nb = 2d * n^(d - 1) * factorial(d - 1)               # boundary facets of the Kuhn mesh
         @test count(SimplexAdapt.isghost, a.cells) == nb
@@ -92,7 +95,12 @@ end
         @test_throws ArgumentError Adaptation(x, cells, metric[1:end-1])
         @test_throws ArgumentError Adaptation(x, cells, fill(-I_d, length(x)))
         @test_throws ArgumentError Adaptation(x, vcat(cells, cells[1:1]), metric)       # a facet in three simplices
-        inner = first(f for c in cells for i in 1:d+1 for f in (StaticArrays.deleteat(c, i),) if !(sort(f) in sort.(facets)))
-        @test_throws ArgumentError Adaptation(x, cells, metric; facets = [inner], facet_tags = [1])  # interior facet tag
+        boundary = sort.(facets)
+        inner = first(f for c in cells for i in 1:d+1 for f in (StaticArrays.deleteat(c, i),) if !(sort(f) in boundary))
+        @test_throws ArgumentError Adaptation(x, cells, metric; facets = [inner], facet_tags = [1])   # interior tag
     end
+
+    include("cavity.jl")
+    include("background.jl")
+    include("operators.jl")
 end

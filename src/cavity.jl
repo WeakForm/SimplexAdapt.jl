@@ -1,0 +1,464 @@
+# The cavity kernel (Caplan Sect. 3.2, pp. 44–50): balls and shells, the cavity boundary, evaluation and application of
+# the insertion of a star, slot allocation. Every operator is one choice of a cavity C and a re-insertion vertex p
+# (Caplan Table 3.1) plus its acceptance criterion; the kernel works on the closed mesh and needs no case for ghosts.
+# Design: CONTRIBUTING.md, "Method", "Data layout".
+
+const GEOTOL = 1e-10     # relative change of a cell tag volume or surface measure accepted as round-off
+
+"""
+    Marks
+
+Visited marks as epoch stamps: `reset!` starts a new epoch in O(1), so nothing is cleared between operations.
+"""
+struct Marks
+    stamp::Vector{UInt32}
+    epoch::Base.RefValue{UInt32}
+end
+Marks() = Marks(UInt32[], Ref(zero(UInt32)))
+
+# a new epoch for the items 1:n, all unmarked
+function reset!(m::Marks, n)
+    l = length(m.stamp)
+    if l < n
+        resize!(m.stamp, n)
+        fill!(view(m.stamp, l+1:n), zero(UInt32))
+    end
+    m.epoch[] += one(UInt32)
+    if iszero(m.epoch[])                         # wrapped around after 2^32 epochs
+        fill!(m.stamp, zero(UInt32))
+        m.epoch[] = one(UInt32)
+    end
+    return m
+end
+ismarked(m::Marks, i) = i <= length(m.stamp) && m.stamp[i] == m.epoch[]
+mark!(m::Marks, i) = (m.stamp[i] = m.epoch[]; m)
+
+# a facet of ∂C: local facet `i` of the cavity simplex `k`, which is local facet `m` of the outer simplex `o`
+const BoundaryFacet = @NamedTuple{k::Int32, i::Int32, o::Int32, m::Int32}
+
+"""
+    Workspace(a::Adaptation)
+
+Scratch buffers and visited marks of the operators on `a` (one per worker; see CONTRIBUTING.md, "Data layout"). The
+cavity `C` is `cavity`, its boundary `∂C` is `boundary`; the star `B(p, ∂C)` evaluated last is `star` with `startag`,
+`starvol` (Euclidean volumes) and `starnbr`, whose entries are `r > 0` for the outer simplex of `boundary[r]` and
+`r < 0` for the new simplex `star[-r]`.
+"""
+struct Workspace{d,N,T}
+    incavity::Marks                              # simplices of C
+    visited::Marks                               # simplices seen by the current traversal
+    vmarks::Marks                                # vertices
+    cavity::Vector{Int32}
+    boundary::Vector{BoundaryFacet}
+    ball::Vector{Int32}                          # ball of p (Proposition 1), seed searches, edge lists
+    star::Vector{SVector{N,Int32}}
+    startag::Vector{Int32}
+    starvol::Vector{T}
+    starnbr::Vector{SVector{N,Int32}}
+    slots::Vector{Int32}                         # simplex slots of the star once applied
+    cellkeys::Vector{NTuple{N,Int32}}            # sorted vertex sets (Proposition 1)
+    facetkeys::Vector{Tuple{NTuple{d,Int32},Int32,Int32}}   # (vertex set, new simplex or 0, local facet or ∂C entry)
+    removed::Vector{Int32}                       # vertices removed with C
+    tagvolume::Vector{Tuple{Int32,T,T}}          # (cell tag, change of volume, scale)
+    surfchange::Vector{T}                        # change of measure per surface
+    surfscale::Vector{T}
+    set::Vector{Int32}                           # surface set of a new vertex
+    edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (length, v, w, simplex containing (v, w))
+    uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
+    applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
+    inconsistent::Base.RefValue{Int}             # stars rejected by `connect!` (a bug if ever nonzero)
+end
+
+function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
+    return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
+                            T[], SVector{N,Int32}[], Int32[], NTuple{N,Int32}[], Tuple{NTuple{d,Int32},Int32,Int32}[],
+                            Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
+                            Int32[], Tuple{T,Int32,Int32,Int32}[], Ref(false), Ref(zero(Int32)), Ref(0))
+end
+
+"""
+    Insertion{T}
+
+Evaluation of the insertion of a star `B(p, ∂C)`. `valid`: every new real simplex is visible (Caplan eq. 3.4), no
+simplex is repeated (Proposition 1, p. 49) and the volume of every cell tag and the measure of every surface are
+conserved. `qmin`: worst quality of the new real simplices; `ℓmin`, `ℓmax`: extreme lengths of the edges at `p`;
+`volume`: metric volume (Caplan eq. 2.14) and `count`: number of the new real simplices. Only `valid` is set when it
+is false.
+"""
+struct Insertion{T}
+    valid::Bool
+    qmin::T
+    ℓmin::T
+    ℓmax::T
+    volume::T
+    count::Int
+end
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Slots: the only places where simplices and vertices are created and freed
+
+# a slot for a new simplex (its contents are set by the caller)
+function newcell!(::Workspace{d,N}, a::Adaptation) where {d,N}
+    isempty(a.freecells) || return pop!(a.freecells)
+    push!(a.cells, zero(SVector{N,Int32}))
+    push!(a.nbr, zero(SVector{N,Int32}))
+    push!(a.tag, zero(Int32))
+    return Int32(length(a.cells))
+end
+
+function freecell!(::Workspace, a::Adaptation, k)
+    a.cells[k] = setindex(a.cells[k], FREE, 1)
+    push!(a.freecells, k)
+    return a
+end
+
+# the number `newvertex!` will return next
+nextvertex(::Workspace, a::Adaptation) = isempty(a.freeverts) ? Int32(length(a.x) + 1) : a.freeverts[end]
+
+# a new vertex; it is live once `apply!` has inserted a simplex containing it (until then, `vcell` is 0)
+function newvertex!(::Workspace, a::Adaptation, x, M, bcell, geo, frozen)
+    if isempty(a.freeverts)
+        push!(a.x, x)
+        push!(a.M, M)
+        push!(a.bcell, bcell)
+        push!(a.geo, geo)
+        push!(a.vcell, 0)
+        push!(a.frozen, frozen)
+        return Int32(length(a.x))
+    end
+    v = pop!(a.freeverts)
+    a.x[v], a.M[v], a.bcell[v], a.geo[v], a.vcell[v], a.frozen[v] = x, M, bcell, geo, 0, frozen
+    return v
+end
+
+function freevertex!(::Workspace, a::Adaptation, v)
+    a.vcell[v] = 0
+    push!(a.freeverts, v)
+    return a
+end
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Cavities
+
+# the simplices reachable from simplex k across facets opposite local vertices u with cross(u), into buf
+function march!(buf, ws::Workspace{d,N}, a::Adaptation, k, cross::F) where {d,N,F}
+    empty!(buf)
+    reset!(ws.visited, length(a.cells))
+    mark!(ws.visited, k)
+    push!(buf, k)
+    j = 1
+    while j <= length(buf)
+        c, n = a.cells[buf[j]], a.nbr[buf[j]]
+        for i in 1:N
+            (cross(c[i]) && !ismarked(ws.visited, n[i])) || continue
+            mark!(ws.visited, n[i])
+            push!(buf, n[i])
+        end
+        j += 1
+    end
+    return buf
+end
+
+"""
+    ball!(buf, ws, a, v) -> buf
+
+All live simplices containing vertex `v` (ghosts included), by marching from `vcell[v]` across the facets containing
+`v`, i.e. those not opposite `v` (Caplan App. C, p. 130).
+"""
+ball!(buf, ws::Workspace, a::Adaptation, v) = march!(buf, ws, a, a.vcell[v], u -> u != v)
+
+"""
+    shell!(buf, ws, a, v, w, k = 0) -> buf
+
+All simplices containing the edge `(v, w)`, by marching across the facets containing it from simplex `k` if it
+contains the edge, else from one found in the ball of `v`. Empty if `(v, w)` is no edge. `buf` must not be `ws.ball`.
+"""
+function shell!(buf, ws::Workspace, a::Adaptation, v, w, k = 0)
+    buf === ws.ball && throw(ArgumentError("the shell cannot be built in the ball buffer"))
+    seed = Int32(k)
+    if !(1 <= k <= length(a.cells) && !isfree(a.cells[k]) && v in a.cells[k] && w in a.cells[k])
+        j = a.vcell[v] == 0 ? nothing : findfirst(l -> w in a.cells[l], ball!(ws.ball, ws, a, v))
+        j === nothing && return empty!(buf)
+        seed = ws.ball[j]
+    end
+    return march!(buf, ws, a, seed, u -> u != v && u != w)
+end
+
+"""
+    cavity!(ws, a) -> ws.boundary
+
+Mark the simplices of the cavity `ws.cavity` and collect its boundary `∂C`: the facets of its simplices whose
+neighbor is not in it, with the neighbor and its local index of the facet (Caplan's cache, p. 49).
+"""
+function cavity!(ws::Workspace{d,N}, a::Adaptation) where {d,N}
+    ws.applicable[] = 0
+    reset!(ws.incavity, length(a.cells))
+    foreach(k -> mark!(ws.incavity, k), ws.cavity)
+    empty!(ws.boundary)
+    t = a.tag[ws.cavity[1]]
+    uniform = true
+    for k in ws.cavity
+        c, n = a.cells[k], a.nbr[k]
+        uniform &= !isghost(c) && a.tag[k] == t
+        for i in 1:N
+            o = n[i]
+            ismarked(ws.incavity, o) && continue
+            m = findfirst(==(k), a.nbr[o])::Int
+            push!(ws.boundary, (; k, i = Int32(i), o, m = Int32(m)))
+        end
+    end
+    ws.uniform[] = uniform
+    return ws.boundary
+end
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Evaluation of the insertion of B(p, ∂C), without modifying the mesh
+
+# does the facet f of ∂C contain p
+containsp(a, f::BoundaryFacet, p) = (c = a.cells[f.k]; p in c && c[f.i] != p)
+
+"""
+    star!(ws, a, p, xp) -> Bool
+
+Build the star `B(p, ∂C)` of the vertex `p` at `xp` (Caplan eq. 3.3): on every facet of `∂C` not containing `p`, the
+simplex of `C` owning it with the opposite vertex replaced by `p`, with its tag. False as soon as a new real simplex
+is not visible, i.e. has no positive volume (Caplan eq. 3.4), or would be made from a ghost (`p` beyond the boundary).
+"""
+function star!(ws::Workspace{d,N,T}, a::Adaptation, p, xp) where {d,N,T}
+    empty!(ws.star)
+    empty!(ws.startag)
+    empty!(ws.starvol)
+    empty!(ws.starnbr)
+    for (b, f) in enumerate(ws.boundary)
+        containsp(a, f, p) && continue
+        c = a.cells[f.k]
+        new = setindex(c, p, f.i)
+        vol = zero(T)
+        if !isghost(new)
+            isghost(c) && return false
+            xs = map(v -> v == p ? xp : a.x[v], new)
+            normvolume(xs) > VISTOL || return false
+            vol = volume(xs)
+        end
+        push!(ws.star, new)
+        push!(ws.startag, a.tag[f.k])
+        push!(ws.starvol, vol)
+        push!(ws.starnbr, setindex(zero(SVector{N,Int32}), Int32(b), f.i))
+    end
+    return true
+end
+
+"""
+    isunique(ws, a, p) -> Bool
+
+Proposition 1 (Caplan p. 49): no simplex of the star is already in the remainder `R` of the ball of `p` outside `C`.
+`R` is empty unless `p` is an existing vertex on `∂C` or outside `C`.
+"""
+function isunique(ws::Workspace, a::Adaptation, p)
+    (p <= length(a.vcell) && a.vcell[p] > 0) || return true                         # p is a new vertex
+    onboundary = any(f -> containsp(a, f, p), ws.boundary)
+    onboundary || !ismarked(ws.incavity, a.vcell[p]) || return true                # p inside C: ball(p) ⊆ C
+    sets = empty!(ws.cellkeys)
+    for c in ws.star
+        push!(sets, Tuple(sort(c)))
+    end
+    for k in ball!(ws.ball, ws, a, p)
+        ismarked(ws.incavity, k) || push!(sets, Tuple(sort(a.cells[k])))
+    end
+    sort!(sets; alg = QuickSort)
+    return all(j -> sets[j] != sets[j+1], 1:length(sets)-1)
+end
+
+"""
+    connect!(ws, a, p) -> Bool
+
+Neighbors of the star across its facets containing `p` (`ws.starnbr`): another new simplex sharing the facet, or the
+outer simplex of a facet of `∂C` containing `p`. Every such facet of `∂C` must be consumed exactly once (Caplan
+p. 49). Otherwise the star is rejected and counted in `ws.inconsistent`: after Proposition 1 this cannot happen in a
+valid state, so a nonzero count is a bug, but it must not abort an adaptation.
+"""
+function connect!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
+    fs = empty!(ws.facetkeys)
+    for (j, c) in enumerate(ws.star), i in 1:N
+        c[i] == p || push!(fs, (Tuple(facet(c, i)), Int32(j), Int32(i)))
+    end
+    for (b, f) in enumerate(ws.boundary)
+        containsp(a, f, p) && push!(fs, (Tuple(facet(a.cells[f.k], f.i)), Int32(0), Int32(b)))
+    end
+    sort!(fs; alg = QuickSort)                   # each facet of ∂C precedes the new simplex facet it is matched with
+    n = 1
+    while n <= length(fs)
+        key, j, i = fs[n]
+        paired = n < length(fs) && fs[n+1][1] == key && fs[n+1][2] > 0
+        if !paired || (n + 2 <= length(fs) && fs[n+2][1] == key)
+            ws.inconsistent[] += 1
+            return false
+        end
+        _, l, m = fs[n+1]
+        ws.starnbr[l] = setindex(ws.starnbr[l], j == 0 ? i : -j, m)
+        j == 0 || (ws.starnbr[j] = setindex(ws.starnbr[j], -l, i))
+        n += 2
+    end
+    return true
+end
+
+# add the change v of the volume of cell tag t
+function addvolume!(list, t, v)
+    j = findfirst(e -> e[1] == t, list)
+    j === nothing ? push!(list, (t, v, abs(v))) : (list[j] = (t, list[j][2] + v, list[j][3] + abs(v)))
+    return list
+end
+
+# add the change μ of the measure of surface s; false if s is not a surface of the input
+function addsurface!(ws, a, s, μ)
+    j = findfirst(==(s), a.surfaces)
+    j === nothing && return false
+    ws.surfchange[j] += μ
+    ws.surfscale[j] += abs(μ)
+    return true
+end
+
+"""
+    conserves(ws, a, p, xp) -> Bool
+
+Geometric fidelity of the insertion: the real volume removed equals the volume inserted per cell tag, and the measure
+of every surface (boundary tag or cell tag interface) is unchanged, up to the relative tolerance `GEOTOL`. This keeps
+planar boundaries and interfaces exact. Needs `connect!`. Only facets containing `p` or inside `C` change: the
+facets of `∂C` without `p` keep both sides.
+"""
+function conserves(ws::Workspace{d,N,T}, a::Adaptation, p, xp) where {d,N,T}
+    # one cell tag without ghosts: a valid star fills C exactly, and no surface facet changes
+    ws.uniform[] && return true
+    fill!(ws.surfchange, zero(T))
+    fill!(ws.surfscale, zero(T))
+    empty!(ws.tagvolume)
+    half = one(T) / 2                            # facets inside C and B are seen from both sides
+    for k in ws.cavity
+        c = a.cells[k]
+        isghost(c) || addvolume!(ws.tagvolume, a.tag[k], -volume(a.x[c]))
+        for i in 1:N
+            l = a.nbr[k][i]
+            inside = ismarked(ws.incavity, l)
+            inside || (p in c && c[i] != p) || continue
+            s = surfacebetween(a.tag[k], isghost(c), a.tag[l], isghost(a.cells[l]))
+            s === nothing && continue
+            addsurface!(ws, a, s, -(inside ? half : one(T)) * simplexmeasure(a.x[deleteat(c, i)]))
+        end
+    end
+    for (j, c) in enumerate(ws.star)
+        g = isghost(c)
+        g || addvolume!(ws.tagvolume, ws.startag[j], ws.starvol[j])
+        for i in 1:N
+            c[i] == p && continue
+            r = ws.starnbr[j][i]
+            o = r > 0 ? ws.boundary[r].o : Int32(0)
+            tb, gb = r < 0 ? (ws.startag[-r], isghost(ws.star[-r])) : (a.tag[o], isghost(a.cells[o]))
+            s = surfacebetween(ws.startag[j], g, tb, gb)
+            s === nothing && continue
+            μ = (r < 0 ? half : one(T)) * simplexmeasure(map(v -> v == p ? xp : a.x[v], deleteat(c, i)))
+            addsurface!(ws, a, s, μ) || return false
+        end
+    end
+    all(e -> abs(e[2]) <= GEOTOL * e[3], ws.tagvolume) || return false
+    return all(j -> abs(ws.surfchange[j]) <= GEOTOL * ws.surfscale[j], eachindex(ws.surfchange))
+end
+
+# shortest and longest edge from vertex p at xp with metric Mp to the other vertices of the simplices cs
+function edgerange(ws::Workspace{d,N,T}, a::Adaptation, cs, p, xp, Mp) where {d,N,T}
+    ℓmin, ℓmax = T(Inf), zero(T)
+    reset!(ws.vmarks, length(a.x))
+    for c in cs, q in c
+        (q == p || q == 0 || ismarked(ws.vmarks, q)) && continue
+        mark!(ws.vmarks, q)
+        ℓ = edgelength(Mp, a.M[q], a.x[q] - xp)
+        ℓmin, ℓmax = min(ℓmin, ℓ), max(ℓmax, ℓ)
+    end
+    return ℓmin, ℓmax
+end
+
+"""
+    evaluate(ws, a, p, xp, Mp) -> Insertion
+
+Evaluate the insertion of the star `B(p, ∂C)` for the cavity `ws.cavity` (prepared by `cavity!`) and the re-insertion
+vertex `p` at `xp` with metric `Mp`, without modifying the mesh. `p` may be an existing vertex (then its coordinates
+and metric are taken from `xp`, `Mp`) or `nextvertex(ws, a)`. After a valid evaluation, `apply!(ws, a, p)` performs
+the insertion.
+"""
+function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp) where {d,N,T}
+    ws.applicable[] = 0
+    invalid = Insertion(false, T(NaN), T(NaN), T(NaN), T(NaN), 0)
+    star!(ws, a, p, xp) && isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid
+    qmin, volume, count = T(Inf), zero(T), 0
+    for (j, c) in enumerate(ws.star)
+        isghost(c) && continue
+        M = elementmetric(map(v -> v == p ? Mp : a.M[v], c))                    # (Caplan eq. 2.14)
+        qmin = min(qmin, quality(map(v -> v == p ? xp : a.x[v], c), M))
+        volume += sqrt(det(M)) * ws.starvol[j]
+        count += 1
+    end
+    ℓmin, ℓmax = edgerange(ws, a, ws.star, p, xp, Mp)
+    ws.applicable[] = p
+    return Insertion(true, qmin, ℓmin, ℓmax, volume, count)
+end
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Application
+
+"""
+    apply!(ws, a, p)
+
+Replace the cavity by the star evaluated last for `p` (CONTRIBUTING.md, "Orientation", "Tags through operators"): the
+simplices of `C` are freed, the new ones take their neighbors from `ws.starnbr`, `vcell` is updated and the vertices
+inside `C` (other than `p`) are freed. A new vertex `p` must have been created by `newvertex!` before. Coordinates and
+metric of `p` are left to the caller.
+"""
+function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
+    ws.applicable[] == p || error("apply! needs a valid evaluation of the insertion of vertex $p")
+    ws.applicable[] = 0
+    # vertices inside C: on no facet of ∂C
+    reset!(ws.vmarks, length(a.x))
+    for f in ws.boundary, v in deleteat(a.cells[f.k], f.i)
+        v == 0 || mark!(ws.vmarks, v)
+    end
+    removed = empty!(ws.removed)
+    for k in ws.cavity, v in a.cells[k]
+        (v == 0 || v == p || ismarked(ws.vmarks, v)) && continue
+        mark!(ws.vmarks, v)
+        push!(removed, v)
+    end
+    # the outer simplices keep the vertices of ∂C; vertices of new real simplices get one of those below
+    for f in ws.boundary
+        isghost(a.cells[f.o]) && continue
+        foreach(v -> a.vcell[v] = f.o, deleteat(a.cells[f.k], f.i))
+    end
+    foreach(k -> freecell!(ws, a, k), ws.cavity)
+    empty!(ws.slots)
+    foreach(_ -> push!(ws.slots, newcell!(ws, a)), ws.star)
+    for (j, c) in enumerate(ws.star)
+        k = ws.slots[j]
+        a.cells[k] = c
+        a.tag[k] = ws.startag[j]
+        a.nbr[k] = map(r -> r < 0 ? ws.slots[-r] : ws.boundary[r].o, ws.starnbr[j])
+        for r in ws.starnbr[j]
+            r > 0 || continue
+            f = ws.boundary[r]
+            a.nbr[f.o] = setindex(a.nbr[f.o], k, f.m)
+        end
+        isghost(c) || foreach(v -> a.vcell[v] = k, c)
+    end
+    foreach(v -> freevertex!(ws, a, v), removed)
+    return a
+end
+
+"""
+    relocate!(ws, a, p, x, M, k)
+
+Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball re-inserted from
+`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1).
+"""
+function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
+    ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
+    ws.applicable[] = 0
+    a.x[p], a.M[p], a.bcell[p] = x, M, k
+    return a
+end
