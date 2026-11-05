@@ -82,8 +82,8 @@ comment as `(Caplan eq. 2.17)`.
   and re-insertion vertex (Table 3.1, p. 50): collapse (ball of `v₀`, `p = v₁`), split (shell of an edge, `p` its
   midpoint), edge swap (shell of an edge, `p` a vertex of it), smoothing (ball of `p`, `p` moved). Facet swaps (the
   two simplices of a facet) were implemented and measured: no gain in worst or mean quality in 3D and 4D after edge
-  swaps, 20 % slower swap passes; they were removed. Validity of an insertion: positive volumes (visibility, eq. 3.4, p. 46)
-  and Proposition 1 (p. 49), which needs only the ball of `p`.
+  swaps, 20 % slower swap passes; they were removed. Validity of an insertion: positive volumes (visibility,
+  eq. 3.4, p. 46) and Proposition 1 (p. 49), which needs only the ball of `p`.
 - **Closed mesh:** boundary facets are closed by ghost simplices joining them to a virtual vertex (Alg. 3.6, line 1), so
   every simplex has `d + 1` neighbors and boundary cavities need no special case. Ghosts are removed on output.
 - **Schedule:** Alg. 3.6 (p. 58) with collapses (Alg. 3.4) of edges shorter than `√2/2`, splits (Alg. 3.5) of edges
