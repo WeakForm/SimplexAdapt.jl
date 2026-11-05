@@ -3,6 +3,7 @@ using SimplexAdapt: Adaptation, check, extract, symeigen, spdlog, spdexp, edgele
 using SimplexAdapt: Workspace, ball!, shell!, cavity!, star!, isunique, evaluate, apply!, nextvertex, isfree, isghost,
                     locate, interpolatemetric, splitedge!, splitedges!, smoothvertex!, smoothvertices!, connect!,
                     conserves, edgesurfaces!, collapseedge!, collapseedges!
+using SimplexAdapt: relocate!, extremes, cellquality, worstquality, swapedge!, swapfacet!, swapedges!
 
 include("meshes.jl")
 
@@ -105,4 +106,5 @@ end
     include("background.jl")
     include("operators.jl")
     include("collapse.jl")
+    include("swap.jl")
 end
