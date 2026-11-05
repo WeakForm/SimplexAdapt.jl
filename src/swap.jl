@@ -18,17 +18,25 @@ vertex `p` of the shell, other than `v` and `w`, whose star has the best worst q
 that quality exceeds `q0`, the edges at `p` stay within `[ℓmin, ℓmax]` (the edge length range of the mesh, so that
 swaps never widen it) and the insertion is valid (see `evaluate`). Geometry hierarchy (Caplan p. 51): `p` must lie on
 every surface containing the edge, and edges on `d - 1` or more surfaces (Caplan's geometry Edges) are not swapped.
+`swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)` does the same for the shell of the edge in `ws.cavity`.
 """
-function swapedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax, k = 0) where {d,N,T}
-    isempty(shell!(ws.cavity, ws, a, v, w, k)) && return false
+function swapedge!(ws::Workspace, a::Adaptation, v, w, q0, ℓmin, ℓmax, k = 0)
+    return !isempty(shell!(ws.cavity, ws, a, v, w, k)) && swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)
+end
+
+function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax) where {d,N,T}
     cavity!(ws, a)
     surfaces = edgesurfaces!(ws, a, v, w)
     length(surfaces) >= d - 1 && return false                      # no swap along a geometry Edge (Caplan p. 51)
+    candidates = empty!(ws.candidates)                              # every vertex of N(C) once
+    reset!(ws.vmarks, length(a.x))
+    for l in ws.cavity, p in a.cells[l]
+        (p == 0 || p == v || p == w || ismarked(ws.vmarks, p)) && continue  # (Caplan Alg. 3.3, line 7)
+        mark!(ws.vmarks, p)
+        surfaces ⊆ a.geosets[a.geo[p]] && push!(candidates, p)     # g_p ⪯ g_e (Caplan Alg. 3.3, line 9)
+    end
     best, qbest = zero(Int32), T(q0)
-    for (j, l) in enumerate(ws.cavity), p in a.cells[l]
-        (p == 0 || p == v || p == w) && continue                    # (Caplan Alg. 3.3, line 7)
-        findfirst(m -> p in a.cells[m], ws.cavity) == j || continue # every vertex of N(C) once
-        surfaces ⊆ a.geosets[a.geo[p]] || continue                  # g_p ⪯ g_e (Caplan Alg. 3.3, line 9)
+    for p in candidates
         # lines 12–20 of Caplan Alg. 3.3, but strictly better than the best so far: every swap then raises the sorted
         # list of qualities of the mesh, so swap passes end (`qmin` only rejects the worse candidates early)
         s = evaluate(ws, a, p, a.x[p], a.M[p]; qmin = qbest)
@@ -89,7 +97,7 @@ function swapedges!(ws::Workspace, a::Adaptation, qt; maxiter = typemax(Int), de
             end
             q0 = worstquality(a, ws.cavity)                         # (Caplan Alg. 3.2, line 4)
             q0 > qt && continue                                     # (Caplan Alg. 3.2, line 5)
-            if !swapedge!(ws, a, v, w, q0, ℓmin, ℓmax, ws.cavity[1])  # a fresh hint for the shell
+            if !swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)
                 rejected!(ws, a, v, w)
                 continue
             end

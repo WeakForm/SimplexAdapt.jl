@@ -63,6 +63,7 @@ struct Workspace{d,N,T}
     surfchange::Vector{T}                        # change of measure per surface
     surfscale::Vector{T}
     set::Vector{Int32}                           # surface set of a new vertex
+    candidates::Vector{Int32}                    # re-insertion vertices of a swap
     edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (key, v, w, simplex containing (v, w)); key: a length or quality
     rejected::Vector{Tuple{Int32,Int32,Int}}     # (v, w, time) of the edges a pass rejected (see `isrejected`)
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
@@ -76,7 +77,7 @@ function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
-                            Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], Ref(false),
+                            Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], Ref(false),
                             Ref(zero(Int32)), Ref(false), Ref(0))
 end
 
