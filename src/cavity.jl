@@ -152,12 +152,14 @@ end
 # ---------------------------------------------------------------------------------------------------------------------
 # Cavities
 
-# the simplices reachable from simplex k across facets opposite local vertices u with cross(u), into buf
-function march!(buf, ws::Workspace{d,N}, a::Adaptation, k, cross::F) where {d,N,F}
+# the simplices reachable from simplex k across facets opposite local vertices u with cross(u), into buf, in the order
+# they are found; only up to the first simplex l with stop(l), which is then the last one
+function march!(buf, ws::Workspace{d,N}, a::Adaptation, k, cross::F, stop::G = Returns(false)) where {d,N,F,G}
     empty!(buf)
     reset!(ws.visited, length(a.cells))
     mark!(ws.visited, k)
     push!(buf, k)
+    stop(k) && return buf
     j = 1
     while j <= length(buf)
         c, n = a.cells[buf[j]], a.nbr[buf[j]]
@@ -165,6 +167,7 @@ function march!(buf, ws::Workspace{d,N}, a::Adaptation, k, cross::F) where {d,N,
             (cross(c[i]) && !ismarked(ws.visited, n[i])) || continue
             mark!(ws.visited, n[i])
             push!(buf, n[i])
+            stop(n[i]) && return buf
         end
         j += 1
     end
@@ -183,15 +186,17 @@ ball!(buf, ws::Workspace, a::Adaptation, v) = march!(buf, ws, a, a.vcell[v], u -
     shell!(buf, ws, a, v, w, k = 0) -> buf
 
 All simplices containing the edge `(v, w)`, by marching across the facets containing it from simplex `k` if it
-contains the edge, else from one found in the ball of `v`. Empty if `(v, w)` is no edge. `buf` must not be `ws.ball`.
+contains the edge, else from the first one found in the ball of `v`. Empty if `(v, w)` is no edge. `buf` must not be
+`ws.ball`.
 """
 function shell!(buf, ws::Workspace, a::Adaptation, v, w, k = 0)
     buf === ws.ball && throw(ArgumentError("the shell cannot be built in the ball buffer"))
     seed = Int32(k)
     if !(1 <= k <= length(a.cells) && !isfree(a.cells[k]) && v in a.cells[k] && w in a.cells[k])
-        j = a.vcell[v] == 0 ? nothing : findfirst(l -> w in a.cells[l], ball!(ws.ball, ws, a, v))
-        j === nothing && return empty!(buf)
-        seed = ws.ball[j]
+        a.vcell[v] == 0 && return empty!(buf)
+        march!(ws.ball, ws, a, a.vcell[v], u -> u != v, l -> w in a.cells[l])   # the ball of v up to the edge
+        seed = ws.ball[end]
+        w in a.cells[seed] || return empty!(buf)
     end
     return march!(buf, ws, a, seed, u -> u != v && u != w)
 end
