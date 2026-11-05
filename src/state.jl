@@ -80,7 +80,8 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVect
     length(facet_tags) == length(facets) || throw(ArgumentError("one tag per facet needed"))
     M = map(metric) do m
         m = SMatrix{d,d,T}(m)
-        m ≈ m' && all(>(0), symeigen((m + m') / 2)[1]) || throw(ArgumentError("metrics must be symmetric positive definite"))
+        m ≈ m' && all(>(0), symeigen((m + m') / 2)[1]) ||
+            throw(ArgumentError("metrics must be symmetric positive definite"))
         (m + m') / 2
     end
 
@@ -123,8 +124,9 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVect
     geo = Int32.(indexin(sets, geosets))
     frozen = BitVector(frozen) .| (length.(sets) .>= d)
 
-    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, frozen, cs, nbr, tag, Int32[], Int32[], surfaces,
-                                geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
+    # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
+    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, frozen, cs, nbr, tag, Int32[], Int32[],
+                                surfaces, geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)
     append!(a.surfmeasure, sm)
@@ -240,7 +242,8 @@ function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
     for v in 1:nv
         k = a.vcell[v]
         k == 0 && continue
-        live[k] && !isghost(a.cells[k]) && v in a.cells[k] || bad("vcell of vertex $v is $k, a simplex not containing it")
+        live[k] && !isghost(a.cells[k]) && v in a.cells[k] ||
+            bad("vcell of vertex $v is $k, which is no live real simplex containing it")
     end
     cm, sm = measures(a)
     for (t, m) in a.cellmeasure

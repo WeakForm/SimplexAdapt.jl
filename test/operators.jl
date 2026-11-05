@@ -27,6 +27,7 @@ ncells(a) = count(c -> !isfree(c) && !isghost(c), a.cells)
             @test !splitedge!(ws, a, v, w; ℓmin, qmin = something(qmin, q0), fdof)
         end
         @test check(a)
+        @test ws.inconsistent[] == 0
     end
 
     @testset "smoothvertices!" begin
@@ -50,5 +51,6 @@ ncells(a) = count(c -> !isfree(c) && !isghost(c), a.cells)
         end
         # the metric is re-interpolated at the moved vertices
         @test all(v -> a.vcell[v] == 0 || a.M[v] ≈ interpolatemetric(a, a.x[v], v, v)[1], eachindex(a.x))
+        @test ws.inconsistent[] == 0
     end
 end

@@ -149,6 +149,7 @@ end
             @test check(a)
         end
         @test nsmooth > 0
+        @test ws.inconsistent[] == 0
     end
 
     @testset "allocations" begin

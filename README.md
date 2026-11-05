@@ -6,4 +6,5 @@ metric, using dimension-independent cavity operators (collapse, split, swaps, sm
 2019). Initial meshes come from Gmsh or from extruding a spatial mesh in time.
 
 **Status:** under development. Done: metric primitives, the closed adaptation state with boundary and interface
-classification, the validity check. Next: the operators and `adapt` (see the roadmap in `CONTRIBUTING.md`).
+classification, the validity check, the cavity kernel, the background metric, edge splits and vertex smoothing.
+Next: collapses, swaps, the schedule and `adapt` (see the roadmap in `CONTRIBUTING.md`).

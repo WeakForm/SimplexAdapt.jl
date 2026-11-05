@@ -23,8 +23,10 @@ function symeigen(A::SMatrix{d,d,T}) where {d,T}
             t = (θ < 0 ? -one(T) : one(T)) / (abs(θ) + hypot(θ, one(T)))
             c = 1 / hypot(t, one(T))
             s = t * c
-            J = smatrix((i, j) -> i == j ? (i == p || i == q ? c : one(T)) : i == p && j == q ? s : i == q && j == p ? -s : zero(T),
-                        Val(d), T)
+            J = smatrix(Val(d), T) do i, j                     # the rotation in the (p, q) plane
+                i == j && return i == p || i == q ? c : one(T)
+                return i == p && j == q ? s : i == q && j == p ? -s : zero(T)
+            end
             A = J' * A * J
             Q = Q * J
         end

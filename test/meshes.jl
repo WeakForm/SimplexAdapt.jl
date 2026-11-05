@@ -1,6 +1,7 @@
 # Test meshes: Kuhn (Freudenthal) triangulations of the unit cube in any dimension with tagged boundary facets.
 
-permutations(v) = length(v) <= 1 ? [v] : [vcat(v[i], p) for i in eachindex(v) for p in permutations(deleteat!(copy(v), i))]
+permutations(v) =
+    length(v) <= 1 ? [v] : [vcat(v[i], p) for i in eachindex(v) for p in permutations(deleteat!(copy(v), i))]
 
 """
     kuhn(n, d) -> (x, cells, facets, facet_tags)

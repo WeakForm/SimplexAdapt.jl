@@ -28,7 +28,7 @@ function smoothvertex!(ws::Workspace, a::Adaptation{d,N,T}, p; ω = T(0.2)) wher
     M̃, bk = interpolatemetric(a, x̃, p, p)
     cavity!(ws, a)
     evaluate(ws, a, p, x̃, M̃).valid || return false
-    a.x[p], a.M[p], a.bcell[p] = x̃, M̃, bk
+    relocate!(ws, a, p, x̃, M̃, bk)
     return true
 end
 

@@ -66,13 +66,14 @@ struct Workspace{d,N,T}
     edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (length, v, w, simplex containing (v, w))
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
     applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
+    inconsistent::Base.RefValue{Int}             # stars rejected by `connect!` (a bug if ever nonzero)
 end
 
 function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], SVector{N,Int32}[], Int32[], NTuple{N,Int32}[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
-                            Int32[], Tuple{T,Int32,Int32,Int32}[], Ref(false), Ref(zero(Int32)))
+                            Int32[], Tuple{T,Int32,Int32,Int32}[], Ref(false), Ref(zero(Int32)), Ref(0))
 end
 
 """
@@ -257,44 +258,48 @@ function isunique(ws::Workspace, a::Adaptation, p)
     (p <= length(a.vcell) && a.vcell[p] > 0) || return true                         # p is a new vertex
     onboundary = any(f -> containsp(a, f, p), ws.boundary)
     onboundary || !ismarked(ws.incavity, a.vcell[p]) || return true                # p inside C: ball(p) ⊆ C
-    keys = empty!(ws.cellkeys)
+    sets = empty!(ws.cellkeys)
     for c in ws.star
-        push!(keys, Tuple(sort(c)))
+        push!(sets, Tuple(sort(c)))
     end
     for k in ball!(ws.ball, ws, a, p)
-        ismarked(ws.incavity, k) || push!(keys, Tuple(sort(a.cells[k])))
+        ismarked(ws.incavity, k) || push!(sets, Tuple(sort(a.cells[k])))
     end
-    sort!(keys; alg = QuickSort)
-    return all(j -> keys[j] != keys[j+1], 1:length(keys)-1)
+    sort!(sets; alg = QuickSort)
+    return all(j -> sets[j] != sets[j+1], 1:length(sets)-1)
 end
 
 """
-    connect!(ws, a, p)
+    connect!(ws, a, p) -> Bool
 
 Neighbors of the star across its facets containing `p` (`ws.starnbr`): another new simplex sharing the facet, or the
-outer simplex of a facet of `∂C` containing `p`. Every such facet of `∂C` must be consumed exactly once (Caplan p. 49);
-anything else means that `∂C` is not a closed manifold and is an error.
+outer simplex of a facet of `∂C` containing `p`. Every such facet of `∂C` must be consumed exactly once (Caplan
+p. 49). Otherwise the star is rejected and counted in `ws.inconsistent`: after Proposition 1 this cannot happen in a
+valid state, so a nonzero count is a bug, but it must not abort an adaptation.
 """
 function connect!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
-    keys = empty!(ws.facetkeys)
+    fs = empty!(ws.facetkeys)
     for (j, c) in enumerate(ws.star), i in 1:N
-        c[i] == p || push!(keys, (Tuple(facet(c, i)), Int32(j), Int32(i)))
+        c[i] == p || push!(fs, (Tuple(facet(c, i)), Int32(j), Int32(i)))
     end
     for (b, f) in enumerate(ws.boundary)
-        containsp(a, f, p) && push!(keys, (Tuple(facet(a.cells[f.k], f.i)), Int32(0), Int32(b)))
+        containsp(a, f, p) && push!(fs, (Tuple(facet(a.cells[f.k], f.i)), Int32(0), Int32(b)))
     end
-    sort!(keys; alg = QuickSort)                 # each facet of ∂C precedes the new simplex facet it is matched with
+    sort!(fs; alg = QuickSort)                   # each facet of ∂C precedes the new simplex facet it is matched with
     n = 1
-    while n <= length(keys)
-        key, j, i = keys[n]
-        n < length(keys) && keys[n+1][1] == key && (n + 2 > length(keys) || keys[n+2][1] != key) && keys[n+1][2] > 0 ||
-            error("invalid cavity: the facet $key of the star is not shared by exactly two simplices")
-        _, l, m = keys[n+1]
+    while n <= length(fs)
+        key, j, i = fs[n]
+        paired = n < length(fs) && fs[n+1][1] == key && fs[n+1][2] > 0
+        if !paired || (n + 2 <= length(fs) && fs[n+2][1] == key)
+            ws.inconsistent[] += 1
+            return false
+        end
+        _, l, m = fs[n+1]
         ws.starnbr[l] = setindex(ws.starnbr[l], j == 0 ? i : -j, m)
         j == 0 || (ws.starnbr[j] = setindex(ws.starnbr[j], -l, i))
         n += 2
     end
-    return ws
+    return true
 end
 
 # add the change v of the volume of cell tag t
@@ -382,9 +387,7 @@ the insertion.
 function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp) where {d,N,T}
     ws.applicable[] = 0
     invalid = Insertion(false, T(NaN), T(NaN), T(NaN), T(NaN), 0)
-    star!(ws, a, p, xp) && isunique(ws, a, p) || return invalid
-    connect!(ws, a, p)
-    conserves(ws, a, p, xp) || return invalid
+    star!(ws, a, p, xp) && isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid
     qmin, volume, count = T(Inf), zero(T), 0
     for (j, c) in enumerate(ws.star)
         isghost(c) && continue
@@ -444,5 +447,18 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
         isghost(c) || foreach(v -> a.vcell[v] = k, c)
     end
     foreach(v -> freevertex!(ws, a, v), removed)
+    return a
+end
+
+"""
+    relocate!(ws, a, p, x, M, k)
+
+Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball re-inserted from
+`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1).
+"""
+function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
+    ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
+    ws.applicable[] = 0
+    a.x[p], a.M[p], a.bcell[p] = x, M, k
     return a
 end
