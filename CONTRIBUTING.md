@@ -99,8 +99,12 @@ comment as `(Caplan eq. 2.17)`.
 - Splits reject new edges shorter than the shortest edge of the mesh clamped to `[1/2, √2/2]`. Alg. 3.5 (lines 1–3)
   clamps from below only; taken literally, a mesh without short edges could never be refined, since no edge shorter
   than twice the shortest one could be split. The upper bound is the lower end of the quasi-unit range (eq. 2.16).
-- The quality floor of splits (Alg. 3.5, line 27; the worst quality of the mesh) can be overridden: without swaps it
-  blocks almost all refinement of quality-uniform meshes. The schedule decides; the default is the thesis rule.
+- The quality floor of splits and collapses (Alg. 3.5, line 27; Alg. 3.4, line 23; the worst quality of the mesh) can
+  be overridden: without swaps it blocks almost all refinement and coarsening of quality-uniform meshes. The schedule
+  decides; the default is the thesis rule. `evaluate` tests it right after visibility, before Proposition 1 (cheaper
+  rejections, same outcome).
+- Collapses optionally reject new edges longer than `ℓmax` (not in Alg. 3.4; default off), so that they do not create
+  edges a split would undo. With `ℓmax = √2` no edge ends longer than √2 after coarsening, but more short ones remain.
 - The unit vector `e` of eq. 3.10 is the edge vector divided by its metric length: a step of `ω` is then measured in
   the local mesh size, not in absolute units.
 - Geometric fidelity is checked by conservation (volume per cell tag, measure per surface), not by projection onto

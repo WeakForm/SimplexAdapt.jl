@@ -1,19 +1,10 @@
 # Edge split (Caplan Table 3.1 and Alg. 3.5, pp. 50, 53–57): the shell of an edge, re-inserted from a new vertex at its
 # midpoint. Design: CONTRIBUTING.md, "Method", "Boundaries".
 
-# surface set (interned in a.geosets) of a new vertex on the edge (v, w) whose shell is ws.cavity: the surfaces of the
-# boundary and interface facets of the shell that contain the edge
-function edgegeo!(ws::Workspace{d,N}, a::Adaptation, v, w) where {d,N}
-    set = empty!(ws.set)
-    for k in ws.cavity, i in 1:N
-        c = a.cells[k]
-        (c[i] == v || c[i] == w) && continue                 # the facets opposite v or w do not contain the edge
-        s = surfacekey(a.cells, a.nbr, a.tag, k, i)
-        s === nothing && continue
-        j = Int32(findfirst(==(s), a.surfaces)::Int)
-        r = searchsorted(set, j)
-        isempty(r) && insert!(set, first(r), j)
-    end
+# surface set (interned in a.geosets) of a new vertex on the edge (v, w) whose shell is ws.cavity: the surfaces that
+# contain the edge
+function edgegeo!(ws::Workspace, a::Adaptation, v, w)
+    set = edgesurfaces!(ws, a, v, w)
     g = findfirst(==(set), a.geosets)
     g === nothing || return Int32(g)
     push!(a.geosets, copy(set))
@@ -37,8 +28,8 @@ function splitedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, k = 0; ℓmin = z
     # the cheap test first, as in Caplan Alg. 3.5 (line 22): the new edges join p to the vertices of the shell
     first(edgerange(ws, a, (a.cells[l] for l in ws.cavity), p, xp, Mp)) >= ℓmin || return false
     cavity!(ws, a)
-    s = evaluate(ws, a, p, xp, Mp)
-    s.valid && s.qmin >= qmin && fdof * s.volume / unitvolume(d) >= s.count || return false
+    s = evaluate(ws, a, p, xp, Mp; qmin)
+    s.valid && fdof * s.volume / unitvolume(d) >= s.count || return false
     geo = edgegeo!(ws, a, v, w)
     newvertex!(ws, a, xp, Mp, bk, geo, length(a.geosets[geo]) >= d) == p || error("vertex slots out of order")
     apply!(ws, a, p)
@@ -63,18 +54,10 @@ end
 # the edges longer than ℓt, each with a simplex containing it, longest first (Caplan Alg. 3.5, lines 7–12)
 function longedges!(ws::Workspace, a::Adaptation, ℓt)
     edges = empty!(ws.edges)
-    for v in eachindex(a.x)
-        a.vcell[v] == 0 && continue
-        reset!(ws.vmarks, length(a.x))
-        for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
-            (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
-            mark!(ws.vmarks, w)
-            ℓ = edgelength(a.M[v], a.M[w], a.x[w] - a.x[v])
-            ℓ > ℓt && push!(edges, (ℓ, Int32(v), w, k))
-        end
+    foreachedge(ws, a) do ℓ, v, w, k
+        ℓ > ℓt && push!(edges, (ℓ, v, w, k))
     end
-    sort!(edges; alg = QuickSort, rev = true)
-    return edges
+    return sort!(edges; alg = QuickSort, rev = true)
 end
 
 """

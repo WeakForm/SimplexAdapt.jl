@@ -1,25 +1,6 @@
 # Edge collapse (Caplan Table 3.1 and Alg. 3.4, pp. 50, 53–56): the ball of a vertex v₀, re-inserted from a vertex v₁
 # of it, which keeps its coordinates and metric. Design: CONTRIBUTING.md, "Method", "Boundaries".
 
-# the surfaces (sorted indices into a.surfaces, in ws.set) of the boundary and interface facets that contain the edge
-# (v, w), seen from the simplices ws.cavity, which must include the shell of the edge
-function edgesurfaces!(ws::Workspace{d,N}, a::Adaptation, v, w) where {d,N}
-    set = empty!(ws.set)
-    for k in ws.cavity
-        c = a.cells[k]
-        v in c && w in c || continue
-        for i in 1:N
-            (c[i] == v || c[i] == w) && continue             # the facets opposite v or w do not contain the edge
-            s = surfacekey(a.cells, a.nbr, a.tag, k, i)
-            s === nothing && continue
-            j = Int32(findfirst(==(s), a.surfaces)::Int)
-            j in set || push!(set, j)
-        end
-    end
-    # sorted once at the end: `insert!` at the front of an emptied vector allocates (in every other call)
-    return sort!(set; alg = InsertionSort)
-end
-
 # length of the longest edge a collapse of v0 onto v1 creates, with ws.cavity the ball of v0: the edges from v1 to the
 # vertices of the ball that are not in the shell of (v0, v1), since those of the shell stay adjacent to v1
 function newedgelength(ws::Workspace{d,N,T}, a::Adaptation, v0, v1) where {d,N,T}
@@ -61,25 +42,9 @@ function collapseedge!(ws::Workspace, a::Adaptation{d,N,T}, v0, v1; qmin = T(-In
     isempty(s0) || edgesurfaces!(ws, a, v0, v1) == s0 || return false
     ℓmax == Inf || newedgelength(ws, a, v0, v1) <= ℓmax || return false
     cavity!(ws, a)
-    s = evaluate(ws, a, v1, a.x[v1], a.M[v1])
-    s.valid && s.qmin >= qmin || return false
+    evaluate(ws, a, v1, a.x[v1], a.M[v1]; qmin).valid || return false
     apply!(ws, a, v1)                                        # frees v0, the only vertex inside C
     return true
-end
-
-# call f(ℓ, v, w, k) once for every edge (v, w), v < w, with its length ℓ and a simplex k containing it (f must not use
-# ws.ball or ws.vmarks)
-function foreachedge(f::F, ws::Workspace, a::Adaptation) where {F}
-    for v in eachindex(a.x)
-        a.vcell[v] == 0 && continue
-        reset!(ws.vmarks, length(a.x))
-        for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
-            (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
-            mark!(ws.vmarks, w)
-            f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
-        end
-    end
-    return nothing
 end
 
 # the edges shorter than ℓt in both directions, each with a simplex containing it, shortest first (Caplan Alg. 3.4,

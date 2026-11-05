@@ -184,6 +184,40 @@ function shell!(buf, ws::Workspace, a::Adaptation, v, w, k = 0)
     return march!(buf, ws, a, seed, u -> u != v && u != w)
 end
 
+# the surfaces (sorted indices into a.surfaces, in ws.set) of the boundary and interface facets that contain the edge
+# (v, w), seen from the simplices ws.cavity, which must include the shell of the edge
+function edgesurfaces!(ws::Workspace{d,N}, a::Adaptation, v, w) where {d,N}
+    set = empty!(ws.set)
+    for k in ws.cavity
+        c = a.cells[k]
+        v in c && w in c || continue
+        for i in 1:N
+            (c[i] == v || c[i] == w) && continue             # the facets opposite v or w do not contain the edge
+            s = surfacekey(a.cells, a.nbr, a.tag, k, i)
+            s === nothing && continue
+            j = Int32(findfirst(==(s), a.surfaces)::Int)
+            j in set || push!(set, j)
+        end
+    end
+    # sorted once at the end: `insert!` at the front of an emptied vector allocates (in every other call)
+    return sort!(set; alg = InsertionSort)
+end
+
+# call f(ℓ, v, w, k) once for every edge (v, w), v < w, with its length ℓ and a simplex k containing it (f must not use
+# ws.ball or ws.vmarks)
+function foreachedge(f::F, ws::Workspace, a::Adaptation) where {F}
+    for v in eachindex(a.x)
+        a.vcell[v] == 0 && continue
+        reset!(ws.vmarks, length(a.x))
+        for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
+            (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
+            mark!(ws.vmarks, w)
+            f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
+        end
+    end
+    return nothing
+end
+
 """
     cavity!(ws, a) -> ws.boundary
 
@@ -377,28 +411,31 @@ function edgerange(ws::Workspace{d,N,T}, a::Adaptation, cs, p, xp, Mp) where {d,
 end
 
 """
-    evaluate(ws, a, p, xp, Mp) -> Insertion
+    evaluate(ws, a, p, xp, Mp; qmin = -Inf) -> Insertion
 
 Evaluate the insertion of the star `B(p, ∂C)` for the cavity `ws.cavity` (prepared by `cavity!`) and the re-insertion
 vertex `p` at `xp` with metric `Mp`, without modifying the mesh. `p` may be an existing vertex (then its coordinates
-and metric are taken from `xp`, `Mp`) or `nextvertex(ws, a)`. After a valid evaluation, `apply!(ws, a, p)` performs
-the insertion.
+and metric are taken from `xp`, `Mp`) or `nextvertex(ws, a)`. A new simplex of a quality below `qmin` makes the
+insertion invalid; this cheap test comes right after visibility, before Proposition 1, the matching and conservation,
+since it rejects most candidates of a pass. After a valid evaluation, `apply!(ws, a, p)` performs the insertion.
 """
-function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp) where {d,N,T}
+function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp; qmin = T(-Inf)) where {d,N,T}
     ws.applicable[] = 0
     invalid = Insertion(false, T(NaN), T(NaN), T(NaN), T(NaN), 0)
-    star!(ws, a, p, xp) && isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid
-    qmin, volume, count = T(Inf), zero(T), 0
+    star!(ws, a, p, xp) || return invalid
+    q, volume, count = T(Inf), zero(T), 0
     for (j, c) in enumerate(ws.star)
         isghost(c) && continue
         M = elementmetric(map(v -> v == p ? Mp : a.M[v], c))                    # (Caplan eq. 2.14)
-        qmin = min(qmin, quality(map(v -> v == p ? xp : a.x[v], c), M))
+        q = min(q, quality(map(v -> v == p ? xp : a.x[v], c), M))
+        q < qmin && return invalid
         volume += sqrt(det(M)) * ws.starvol[j]
         count += 1
     end
+    isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid
     ℓmin, ℓmax = edgerange(ws, a, ws.star, p, xp, Mp)
     ws.applicable[] = p
-    return Insertion(true, qmin, ℓmin, ℓmax, volume, count)
+    return Insertion(true, q, ℓmin, ℓmax, volume, count)
 end
 
 # ---------------------------------------------------------------------------------------------------------------------

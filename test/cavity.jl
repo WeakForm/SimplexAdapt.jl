@@ -161,5 +161,11 @@ end
         allocations(ws, a, p, v, w)
         @test allocations(ws, a, p, v, w) == (0, true)
         @test check(a)
+        # a series of splits, with room for the new simplices and vertices (amortized growth is not counted)
+        foreach(v -> sizehint!(v, 2length(v)), (a.cells, a.nbr, a.tag, a.x, a.M, a.bcell, a.geo, a.vcell, a.frozen))
+        edges = alledges(a)[1:3:30]
+        splitedge!(ws, a, edges[1]...)
+        @test sum(e -> @allocated(splitedge!(ws, a, e...)), edges[2:end]) == 0
+        @test check(a)
     end
 end
