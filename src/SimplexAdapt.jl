@@ -15,5 +15,6 @@ include("background.jl")
 include("split.jl")
 include("smooth.jl")
 include("collapse.jl")
+include("swap.jl")
 
 end
