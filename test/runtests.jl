@@ -1,5 +1,7 @@
 using SimplexAdapt, StaticArrays, LinearAlgebra, Random, Test
 using SimplexAdapt: Adaptation, check, extract, symeigen, spdlog, spdexp, edgelength, volume, quality, elementmetric
+using SimplexAdapt: Workspace, ball!, shell!, cavity!, star!, isunique, evaluate, apply!, nextvertex, isfree, isghost,
+                    locate, interpolatemetric, splitedge!, splitedges!, smoothvertex!, smoothvertices!
 
 include("meshes.jl")
 
@@ -95,4 +97,8 @@ end
         inner = first(f for c in cells for i in 1:d+1 for f in (StaticArrays.deleteat(c, i),) if !(sort(f) in sort.(facets)))
         @test_throws ArgumentError Adaptation(x, cells, metric; facets = [inner], facet_tags = [1])  # interior facet tag
     end
+
+    include("cavity.jl")
+    include("background.jl")
+    include("operators.jl")
 end

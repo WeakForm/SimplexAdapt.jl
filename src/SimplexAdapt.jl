@@ -10,5 +10,9 @@ using LinearAlgebra, StaticArrays
 
 include("metric.jl")
 include("state.jl")
+include("cavity.jl")
+include("background.jl")
+include("split.jl")
+include("smooth.jl")
 
 end

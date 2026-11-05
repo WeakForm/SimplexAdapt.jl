@@ -36,8 +36,8 @@ end
 # the reassigned `A` in a box)
 offdiagonal2(A::SMatrix{d,d,T}) where {d,T} = sum(abs2(A[i, j]) for j in 2:d for i in 1:j-1; init = zero(T))
 
-# f applied to the eigenvalues of the symmetric matrix A
-function spdmap(f, A::SMatrix)
+# f applied to the eigenvalues of the symmetric matrix A (`F` forces specialization: f is only passed on, to broadcast)
+function spdmap(f::F, A::SMatrix) where {F}
     λ, Q = symeigen(A)
     B = Q * Diagonal(f.(λ)) * Q'
     return (B + B') / 2
@@ -72,6 +72,19 @@ jacobian(xs::SVector{N,SVector{d,T}}) where {N,d,T} = smatrix((i, j) -> xs[j+1][
 Signed Euclidean volume of the simplex with vertices `xs` (positive for positive orientation).
 """
 volume(xs::SVector{N,SVector{d,T}}) where {N,d,T} = det(jacobian(xs)) / factorial(d)
+
+"""
+    normvolume(xs)
+
+Signed volume of the simplex with vertices `xs` divided by the `d`-th power of its longest edge: a scale-invariant
+measure of degeneracy (`unitvolume(d)` for the regular simplex).
+"""
+function normvolume(xs::SVector{N,SVector{d,T}}) where {N,d,T}
+    h2 = maximum(sum(abs2, xs[j] - xs[i]) for j in 2:N for i in 1:j-1)
+    return volume(xs) / sqrt(h2)^d
+end
+
+const VISTOL = 1e-12     # smallest `normvolume` of a valid simplex
 
 # volume of the regular simplex with unit edges and the normalization β of the quality (Caplan eq. 2.17)
 unitvolume(d) = sqrt(d + 1) / (factorial(d) * 2^(d / 2))

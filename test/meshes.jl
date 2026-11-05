@@ -30,3 +30,16 @@ function kuhn(n, d)
     end
     return x, cells, facets, facet_tags
 end
+
+"""
+    kuhnstate(n, d, metric = x -> I; interface = true) -> (a, ws)
+
+Adaptation state of `kuhn(n, d)` with the vertex metrics `metric(x)` and, if `interface`, the cell tags 1 and 2 on
+either side of `x₁ = 1/2` (a planar interface for even `n`), and a workspace for it.
+"""
+function kuhnstate(n, d, metric = x -> I; interface = true)
+    x, cells, facets, facet_tags = kuhn(n, d)
+    cell_tags = [Int32(interface && 2sum(x[v][1] for v in c) > d + 1 ? 2 : 1) for c in cells]
+    a = Adaptation(x, cells, [SMatrix{d,d,Float64}(metric(y)) for y in x]; cell_tags, facets, facet_tags)
+    return a, Workspace(a)
+end

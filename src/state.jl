@@ -87,9 +87,8 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVect
     # orient the input simplices positively
     rc = map(cells) do c
         all(v -> 1 <= v <= nv, c) || throw(ArgumentError("cell $c refers to a vertex outside 1:$nv"))
-        v = volume(x[c])
-        h = maximum(norm(x[c[i]] - x[c[j]]) for j in 2:N for i in 1:j-1)
-        abs(v) > 1e-12 * h^d || throw(ArgumentError("degenerate cell $c"))
+        v = normvolume(x[c])
+        abs(v) > VISTOL || throw(ArgumentError("degenerate cell $c"))
         v > 0 ? c : swapat(c, 1, 2)
     end
     bnbr = neighbors(rc)
@@ -132,13 +131,20 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVect
     return a
 end
 
+# key of the surface carried by a facet between simplices with tags ta, tb that are ghosts if ga, gb; or nothing
+function surfacebetween(ta, ga, tb, gb)
+    ga && gb && return nothing                   # only facets containing the ghost vertex
+    ga && return (BOUNDARY, ta)
+    gb && return (BOUNDARY, tb)
+    ta == tb && return nothing
+    return minmax(ta, tb)
+end
+
 # key of the surface carried by the facet opposite local vertex i of simplex k, or nothing
 function surfacekey(cells, nbr, tag, k, i)
     c, l = cells[k], nbr[k][i]
     isghost(c) && return nothing                 # facets of ghosts are seen from the real side
-    isghost(cells[l]) && return (BOUNDARY, tag[l])
-    tag[k] == tag[l] && return nothing
-    return minmax(tag[k], tag[l])
+    return surfacebetween(tag[k], false, tag[l], isghost(cells[l]))
 end
 
 # surfaces of every vertex from the boundary and interface facets incident to it; `surfaces` is the surface list
