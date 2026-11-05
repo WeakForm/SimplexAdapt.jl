@@ -47,6 +47,11 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   warm-up: they work in scratch buffers owned by the adaptation state (tested with `@allocated`). Public entry points
   are type-stable (tested with `@inferred`).
 - No BLAS or LAPACK: element linear algebra uses StaticArrays only.
+- Cached values (`detM`, `quality`) are computed by the same function as their recomputation, so that caching does not
+  change results. A kernel inlined into several call sites must give the same result at each: StaticArrays' `dot` sums
+  with `@simd`, which lets the compiler reorder and fuse the sum differently per call site, so the edge length and
+  quality kernels use `quadratic`, which sums in a fixed order. The 3 × 3 determinant of StaticArrays still uses `dot`,
+  so `check` compares cached values with a relative tolerance.
 - Single-threaded until the roadmap item "Parallel adaptation". Do not add locks or atomics before then.
 
 ## Acceptance gates
@@ -83,7 +88,8 @@ comment as `(Caplan eq. 2.17)`.
   midpoint), edge swap (shell of an edge, `p` a vertex of it), smoothing (ball of `p`, `p` moved). Facet swaps (the
   two simplices of a facet) were implemented and measured: no gain in worst or mean quality in 3D and 4D after edge
   swaps, 20 % slower swap passes; they were removed. Validity of an insertion: positive volumes (visibility,
-  eq. 3.4, p. 46) and Proposition 1 (p. 49), which needs only the ball of `p`.
+  eq. 3.4, p. 46) and Proposition 1 (p. 49), which needs only the outer simplices of `∂C`: in a valid state, a simplex
+  with the vertices of a new simplex contains its facet of `∂C`, so it is the outer simplex there.
 - **Closed mesh:** boundary facets are closed by ghost simplices joining them to a virtual vertex (Alg. 3.6, line 1), so
   every simplex has `d + 1` neighbors and boundary cavities need no special case. Ghosts are removed on output.
 - **Schedule:** Alg. 3.6 (p. 58) with collapses (Alg. 3.4) of edges shorter than `√2/2`, splits (Alg. 3.5) of edges
@@ -127,7 +133,7 @@ comment as `(Caplan eq. 2.17)`.
   4D Tesseract Linear case (after 10 adaptations: longest edge 7.4 and worst quality 0.03 with the fixed floor, 4.3
   and 0.07 with the minimum, the same conformity), and the other results change little (3D Linear: worst quality 0.37
   instead of 0.22). Separate floors for splits and collapses (0 and 0.2) gave no consistent gain. `evaluate` tests the
-  floor right after visibility, before Proposition 1 (cheaper rejections, same outcome).
+  floor with visibility, as each new simplex is built, before Proposition 1 (cheaper rejections, same outcome).
 - Collapses optionally reject new edges longer than `ℓmax` (not in Alg. 3.4; default off), so that they do not create
   edges a split would undo. With `ℓmax = √2` no edge ends longer than √2 after coarsening, but more short ones remain.
   Measured in the schedule: `ℓmax = 2` changes little, `ℓmax = √2` raises the number of simplices (4D: 1.26 to 1.42
@@ -170,15 +176,22 @@ comment as `(Caplan eq. 2.17)`.
 `Adaptation{d,N,T}` (internal, `N = d + 1`) holds the working mesh. Removed items are tombstoned and their slots reused
 through free lists; output compacts and renumbers.
 
-- **Vertices:** `x::Vector{SVector{d,T}}`, `M::Vector{SMatrix{d,d,T}}` (the metric), `bcell::Vector{Int32}` (the
-  background simplex containing the vertex), `geo::Vector{Int32}` (geometric classification, see "Boundaries"),
-  `vcell::Vector{Int32}` (one incident real simplex, the entry point for ball searches), `frozen::BitVector` (vertices
-  no operator may move or remove). Vertex 0 is the virtual ghost vertex.
+- **Vertices:** `x::Vector{SVector{d,T}}`, `M::Vector{SMatrix{d,d,T}}` (the metric), `detM::Vector{T}` (its
+  determinant, which selects the element metric, Caplan eq. 2.14), `bcell::Vector{Int32}` (the background simplex
+  containing the vertex), `geo::Vector{Int32}` (geometric classification, see "Boundaries"), `vcell::Vector{Int32}`
+  (one incident real simplex, the entry point for ball searches), `frozen::BitVector` (vertices no operator may move
+  or remove). Vertex 0 is the virtual ghost vertex.
 - **Background:** the input coordinates, simplices and neighbors, and `logM`, the logarithms of the input metrics, so
   that interpolation is a weighted sum. Never modified.
 - **Simplices:** `cells::Vector{SVector{N,Int32}}`; `nbr::Vector{SVector{N,Int32}}`, the neighbor opposite each local
-  vertex; `tag::Vector{Int32}`, the cell tag for real simplices and the boundary facet tag for ghosts.
+  vertex; `tag::Vector{Int32}`, the cell tag for real simplices and the boundary facet tag for ghosts;
+  `quality::Vector{T}`, the quality of real simplices (Caplan eqs. 2.14, 2.17; NaN for ghosts), which every pass reads.
   `cells[k][1] == -1` marks a free slot.
+- **Stamps:** `stamp::Vector{Int}`, per simplex slot the time of its last change: filled, a neighbor replaced or a
+  vertex moved; time is `clock`, the number of mesh changes (`apply!`, `relocate!`). A pass remembers the edges whose
+  operation it rejected, with the time (`Workspace.rejected`), and skips them while no simplex of their cavity has a
+  later stamp: the evaluation depends only on the simplices of the cavity, their vertices and the outer simplices of
+  its boundary, and the acceptance bounds of a pass never widen (see `isrejected`).
 - **Orientation:** the closed mesh is consistently oriented: two simplices sharing a facet induce opposite
   orientations on it. Real simplices have positive volume. A ghost on the facet opposite local vertex `i` of a real
   simplex `κ` is `κ` with `vᵢ` replaced by 0 and the two other vertices of lowest local index swapped (an odd
@@ -198,17 +211,21 @@ through free lists; output compacts and renumbers.
 
 `check(a)` verifies all of them and is run after every operator in the tests (`debug = true`):
 
-1. Every live simplex has `N` distinct vertices; real simplices have positive Euclidean volume (relative tolerance).
+1. Every live simplex has `N` distinct vertices; real simplices have positive Euclidean volume (relative tolerance),
+   and `quality[k]` is the quality of real simplex `k` (up to round-off, see "Performance").
 2. Neighbor relations are symmetric, and neighbors share exactly the facet opposite the local vertex.
 3. Every facet is shared by exactly two simplices (the mesh with ghosts is closed); no two simplices have the same
    vertex set.
 4. Ghost facets are exactly the boundary facets, and a ghost's tag is a boundary tag.
-5. `vcell[v]` is a live real simplex containing `v` for every live vertex.
+5. `vcell[v]` is a live real simplex containing `v`, and `detM[v]` is `det(M[v])` (up to round-off, see "Performance"),
+   for every live vertex.
 6. The volume of each cell tag and the measure of each surface equal their initial values (exact for piecewise planar
    surfaces, up to round-off); no new cell tags or surfaces appear.
 7. Every vertex is classified on exactly the surfaces of its incident boundary and interface facets (see
    "Boundaries").
 8. Every simplex is consistently oriented with its neighbors (opposite induced orientations on the shared facet).
+9. No slot is stamped later than `clock`. Every change of a simplex sets its stamp to the time of the change; `check`
+   cannot verify this, so the stamps are set only in `newcell!`, `apply!` and `relocate!`.
 
 ## Boundaries
 
@@ -273,14 +290,25 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
 2. **Operators** (done): cavity kernel with Proposition 1, smoothing, collapse, split, edge swaps; the schedule of
    Alg. 3.6 with swapout; `adapt` on planar boundaries; tests in `d = 2, 3, 4`.
 3. **Performance:** allocation-free kernels, profiling, the throughput gate; edge lists without sorting where
-   possible. Known costs (2026-11-05): passes re-evaluate rejected edges in every repeat (the √2 split pass on the 4D
-   benchmark spends most of its time there; remember rejections until the shell changes); `longedges!` builds a ball
-   per vertex; surface lookups are linear searches in `a.surfaces`. With the schedule (4D benchmark cycle of 1.19M
-   pentatopes, 364 s on one thread): swap passes take 82 % of the time (the 0.8 passes alone 71 %), retrying shells
-   that did not change since their last rejection; building stars with their visibility test (`normvolume`: ten
-   squared edge lengths and a determinant per new simplex) takes 22 %, the worst quality of the shell of every swap
-   candidate 13 %. Before threading: `edgegeo!` may append to the shared `a.geosets`, and `locate` uses a deterministic
-   walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
+   possible. Done (2026-11-05; one thread on an AMD Ryzen 9 9950X, Julia 1.12; cycles 3 to 5 of the 4D moving-front
+   benchmark and one avro input of 828k pentatopes): 5.7 → 1.9 s (13 800 pentatopes/s), 27.1 → 9.8 s (11 000/s),
+   120.1 → 44.4 s (9 970/s) and 289 → 99 s (9 810/s), the output bitwise identical to that of the changes before,
+   except for the fixed summation order of `quadratic`, which changed results within their scatter (on the four
+   inputs and Tesseract Linear 1: quasi-unit edges within 0.3 points, simplices above quality 0.8 within 1 point, mean
+   quality within 0.002; the worst quality and longest edge vary as between any two nearby inputs). The changes:
+   swap and split passes skip edges whose cavity is unchanged since their rejection (stamps), cached `det(M)` and
+   simplex qualities, one determinant per new simplex, Proposition 1 from the outer simplices, loops instead of nested
+   generators, quality tested as each new simplex is built, the edge length range of a swap pass recomputed only after
+   an extreme edge is swapped, shell seeds found without the whole ball. Profile of cycle 5 after them: swap passes
+   58 % (sorting the candidates 8 %, evaluations 20 %), split passes 30 % (swap-outs 14 %, `longedges!` with a ball per
+   vertex 8 %), smoothing 9 %, collapses 3 %. Known costs: the √2 split passes accept about 450 000 swap-outs on cycle
+   5 (730 000 on the avro input), the same edges again and again (up to 12 times per pass on cycle 4) while splits
+   trickle in; bounding the new edges of a swap-out by the length of the swapped edge cut them by 4 times on cycle 4
+   but also the number of simplices by 4 %, and failed the layer test of `test/adapt.jl` (0.79 times the complexity),
+   so it needs a decision on the schedule. Results still depend in the last bit on the platform and, in 3D, on the
+   inlining of StaticArrays' 3 × 3 determinant; memory locality (renumbering) is untried. Before threading: `edgegeo!`
+   may append to the shared `a.geosets`, `a.clock` is shared, and `locate` uses a deterministic walk that can cycle on
+   non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. Later, by demand: curved boundaries through `project`, parallel adaptation (partitioned, interfaces frozen and

@@ -1,10 +1,10 @@
 # Tests of the edge swap (Caplan Alg. 3.3, Table 3.1) and the swap pass (Alg. 3.2).
 
 # worst quality of the shell of the edge (v, w), which is left in ws.cavity
-shellquality(ws, a, v, w) = worstquality(a, (a.cells[k] for k in shell!(ws.cavity, ws, a, v, w)))
+shellquality(ws, a, v, w) = worstquality(a, shell!(ws.cavity, ws, a, v, w))
 
 # worst quality of the simplices inserted by the last swap
-newquality(ws, a) = worstquality(a, (a.cells[k] for k in ws.slots))
+newquality(ws, a) = worstquality(a, ws.slots)
 
 # a constant metric with edge length h along all axes but one random axis, along which it is `ratio` times finer
 function rotatedmetric(d, h, ratio, seed)
@@ -155,4 +155,59 @@ end
     end
     @test (@inferred swapedges!(ws, a, 0.4; debug = true)) isa Int
     @test ws.inconsistent[] == 0
+end
+
+# the swap pass as without the rejection memory: every candidate is evaluated in every iteration
+function referenceswaps!(ws, a, qt, maxiter)
+    for _ in 1:maxiter
+        (; ℓmin, ℓmax) = extremes(a)
+        n = 0
+        for (_, v, w, k) in SimplexAdapt.badedges!(ws, a, qt)
+            isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
+            q0 = worstquality(a, ws.cavity)
+            q0 > qt || (n += swapedge!(ws, a, v, w, q0, ℓmin, ℓmax, ws.cavity[1]))
+        end
+        n == 0 && break
+    end
+    return a
+end
+
+@testset "rejection memory, d = $d" for d in 2:4
+    # the swap passes give the same mesh as without the memory
+    for state in (() -> poorstate(d), () -> perturbedstate(d, 5))
+        a, ws = state()
+        b = deepcopy(a)
+        for (qt, maxiter) in ((0.4, typemax(Int)), (0.8, 5))
+            swapedges!(ws, a, qt; maxiter)
+            referenceswaps!(Workspace(b), b, qt, maxiter)
+            @test a.cells == b.cells
+        end
+        @test check(a)
+    end
+    # a rejected swap is remembered until a simplex of the shell changes: a vertex of it moves, or the outer simplex
+    # of a facet of ∂C is replaced (by the split of an edge whose shell is disjoint from that of the swap)
+    a, ws = poorstate(d)
+    (; ℓmin, ℓmax) = extremes(a)
+    remembered(v, w) = !isempty(shell!(ws.cavity, ws, a, v, w)) && SimplexAdapt.isrejected(ws, a, 1, v, w)
+    function remember(v, w)
+        empty!(ws.rejected)
+        SimplexAdapt.rejected!(ws, a, v, w)
+        SimplexAdapt.nextrejected!(ws, 0)
+    end
+    v, w = first(e for e in alledges(a) if !swapedge!(ws, a, e..., shellquality(ws, a, e...), ℓmin, ℓmax))
+    remember(v, w)
+    @test !SimplexAdapt.isrejected(ws, a, 0, v, w) && !remembered(first(e for e in alledges(a) if e != (v, w))...)
+    @test remembered(v, w)
+    shellvertices = unique(p for k in ws.cavity for p in a.cells[k] if p != 0)
+    p = shellvertices[1]                                     # a move (here to the same place) of a vertex of it
+    ball!(ws.cavity, ws, a, p)
+    cavity!(ws, a)
+    @test evaluate(ws, a, p, a.x[p], a.M[p]).valid
+    relocate!(ws, a, p, a.x[p], a.M[p], a.bcell[p])
+    @test !remembered(v, w)
+    remember(v, w)
+    shell!(ws.cavity, ws, a, v, w)
+    u, o = first((u, o) for k in ws.cavity for o in a.nbr[k] for u in a.cells[o] if u != 0 && !(u in shellvertices))
+    @test splitedge!(ws, a, u, first(q for q in a.cells[o] if q != u && q != 0)) && check(a)
+    @test !remembered(v, w)
 end

@@ -45,9 +45,12 @@ function collapseedge!(ws::Workspace, a::Adaptation{d,N,T}, v0, v1; qmin = T(-In
     isempty(s0) || edgesurfaces!(ws, a, v0, v1) == s0 || return swapout!(ws)
     ℓmax == Inf || newedgelength(ws, a, v0, v1) <= ℓmax || return false
     cavity!(ws, a)
-    s = evaluate(ws, a, v1, a.x[v1], a.M[v1]; qmin)
-    s.visible || return swapout!(ws)                         # (Caplan Alg. 3.4, line 18)
-    s.valid || return false
+    if !evaluate(ws, a, v1, a.x[v1], a.M[v1]; qmin).valid
+        # an invisible star is swapped out (Caplan Alg. 3.4, line 18); the evaluation stops at the first new simplex
+        # that fails a test, so visibility alone is tested apart
+        star!(ws, a, v1, a.x[v1]) || return swapout!(ws)
+        return false
+    end
     apply!(ws, a, v1)                                        # frees v0, the only vertex inside C
     return true
 end

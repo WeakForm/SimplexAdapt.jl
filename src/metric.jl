@@ -56,6 +56,11 @@ Matrix logarithm of a symmetric positive definite matrix and exponential of a sy
 spdlog(M::SMatrix) = spdmap(log, M)
 spdexp(L::SMatrix) = spdmap(exp, L)
 
+# eᵗ M e, summed in a fixed order: StaticArrays' `dot` sums with `@simd`, which lets the compiler reorder and fuse the
+# sum differently wherever it is inlined, so that the same length or quality could differ in the last bit between call
+# sites (and a cached value from its recomputation)
+quadratic(M::SMatrix, e::SVector) = sum(e .* (M * e))
+
 """
     edgelength(Mp, Mq, e)
 
@@ -64,7 +69,7 @@ the length along the edge (Caplan eq. 2.12): the logarithmic mean of the end poi
 """
 function edgelength(Mp::SMatrix, Mq::SMatrix, e::SVector)
     # ordered, so that the length is the same to the last bit from either end point
-    l, L = minmax(sqrt(dot(e, Mp * e)), sqrt(dot(e, Mq * e)))
+    l, L = minmax(sqrt(quadratic(Mp, e)), sqrt(quadratic(Mq, e)))
     x = L / l - 1                                # r - 1 for r = L / l; ℓ = l (r - 1) / log r
     return x < 1e-4 ? l * (1 + x / 2 - x^2 / 12) : l * x / log1p(x)
 end
@@ -80,14 +85,18 @@ Signed Euclidean volume of the simplex with vertices `xs` (positive for positive
 volume(xs::SVector{N,SVector{d,T}}) where {N,d,T} = det(jacobian(xs)) / factorial(d)
 
 """
-    normvolume(xs)
+    normvolume(xs, v = volume(xs))
 
-Signed volume of the simplex with vertices `xs` divided by the `d`-th power of its longest edge: a scale-invariant
+Signed volume `v` of the simplex with vertices `xs` divided by the `d`-th power of its longest edge: a scale-invariant
 measure of degeneracy (`unitvolume(d)` for the regular simplex).
 """
-function normvolume(xs::SVector{N,SVector{d,T}}) where {N,d,T}
-    h2 = maximum(sum(abs2, xs[j] - xs[i]) for j in 2:N for i in 1:j-1)
-    return volume(xs) / sqrt(h2)^d
+function normvolume(xs::SVector{N,SVector{d,T}}, v = volume(xs)) where {N,d,T}
+    h2 = zero(T)                                 # a loop: a nested generator is not unrolled, and slow
+    for j in 2:N, i in 1:j-1
+        h2 = max(h2, sum(abs2, xs[j] - xs[i]))
+    end
+    h = sqrt(h2)
+    return v / prod(ntuple(_ -> h, Val(d)))      # a product: a power with an integer exponent is slow (compensated)
 end
 
 const VISTOL = 1e-12     # smallest `normvolume` of a valid simplex
@@ -97,23 +106,27 @@ unitvolume(d) = sqrt(d + 1) / (factorial(d) * 2^(d / 2))
 qualityscale(d) = d * (d + 1) / 2 / unitvolume(d)^(2 / d)
 
 """
-    elementmetric(Ms)
+    elementmetric(Ms, δs = det.(Ms)) -> (M, det(M))
 
-The metric used for a whole simplex: the vertex metric of largest determinant (Caplan eq. 2.14).
+The metric used for a whole simplex: the vertex metric of largest determinant (Caplan eq. 2.14), and its determinant;
+`δs` are the determinants of the vertex metrics `Ms`.
 """
-function elementmetric(Ms::SVector{N,<:SMatrix}) where {N}
-    k = argmax(map(det, Ms))
-    return Ms[k]
+function elementmetric(Ms::SVector{N,<:SMatrix}, δs = map(det, Ms)) where {N}
+    k = argmax(δs)
+    return Ms[k], δs[k]
 end
 
 """
-    quality(xs, M)
+    quality(xs, M, δ = det(M), v = volume(xs))
 
-Quality of the simplex with vertices `xs` under the constant metric `M` (Caplan eq. 2.17): 1 for the regular simplex
-with unit edges, 0 for a degenerate one, negative for an inverted one.
+Quality of the simplex with vertices `xs` and volume `v` under the constant metric `M` with determinant `δ` (Caplan
+eq. 2.17): 1 for the regular simplex with unit edges, 0 for a degenerate one, negative for an inverted one.
 """
-function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}) where {N,d,T}
-    v = sqrt(det(M)) * volume(xs)
-    s = sum(dot(xs[i] - xs[j], M * (xs[i] - xs[j])) for j in 2:N for i in 1:j-1)
+function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}, δ = det(M), v = volume(xs)) where {N,d,T}
+    v = sqrt(δ) * v
+    s = zero(T)
+    for j in 2:N, i in 1:j-1
+        s += quadratic(M, xs[i] - xs[j])
+    end
     return qualityscale(d) * copysign(abs(v)^(2 / d), v) / s
 end

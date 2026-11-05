@@ -45,10 +45,10 @@ end
 # shortest and longest edge and worst simplex quality of the mesh
 function extremes(a::Adaptation{d,N,T}) where {d,N,T}
     ℓmin, ℓmax, qmin = T(Inf), zero(T), T(Inf)
-    for c in a.cells
+    for (k, c) in enumerate(a.cells)
         (isfree(c) || isghost(c)) && continue
         xs, Ms = a.x[c], a.M[c]
-        qmin = min(qmin, quality(xs, elementmetric(Ms)))
+        qmin = min(qmin, a.quality[k])
         for j in 2:N, i in 1:j-1
             ℓ = edgelength(Ms[i], Ms[j], xs[j] - xs[i])
             ℓmin, ℓmax = min(ℓmin, ℓ), max(ℓmax, ℓ)
@@ -75,18 +75,28 @@ create edges shorter than `√2/2` (`1/2` when splitting edges longer than 2; se
 simplices of a quality below the worst one of the mesh or `qmin`, whichever is lower (taken at the start), and are
 limited by the DOF control factor `fdof` (Caplan p. 53–54). With `swapout`, an edge whose split is rejected for a
 short edge is swapped instead (see `swapedge!`), with the worst quality and the edge length range of the mesh at the
-start as bounds. With `debug`, the state is checked after every split and swap.
+start as bounds. An edge whose split (and swap) was rejected is not evaluated again until its shell changes (see
+`isrejected`). With `debug`, the state is checked after every split and swap.
 """
 function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sqrt(T(2)) : T(Inf), qmin = T(Inf),
                      swapout = false, debug = false) where {d,N,T}
     e = extremes(a)
     qlimit = min(e.qmin, T(qmin))                                    # (Caplan Alg. 3.5, line 4)
     splits, swaps = 0, 0
+    empty!(ws.rejected)
     while true
-        n = 0
+        n, old = 0, length(ws.rejected)
         # a split or swap of (v, w) removes that edge and keeps all other edges: the other entries stay valid (the new
         # edges wait for the next pass)
         for (ℓ, v, w, k) in longedges!(ws, a, ℓt)
+            # the split and swap of an edge have bounds fixed for the pass: rejected on an unchanged shell, they are
+            # rejected again
+            isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
+            if isrejected(ws, a, old, v, w)
+                rejected!(ws, a, v, w)
+                continue
+            end
+            k = ws.cavity[1]                                         # a hint that gives the same shell
             # Caplan Alg. 3.5 (lines 1–3) bounds the new edges by the shortest edge of the mesh, at least 1/2; here by
             # the collapse threshold √2/2, so that splits create no edge the next collapse pass removes, and by 1/2 for
             # edges longer than 2 (CONTRIBUTING.md, "Deviations from the thesis")
@@ -96,10 +106,12 @@ function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? 
             elseif swapout && ws.swapout[] && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
                 swaps += 1                                           # (Caplan Alg. 3.5, lines 23–25)
             else
+                rejected!(ws, a, v, w)
                 continue
             end
             debug && check(a)
         end
+        nextrejected!(ws, old)
         splits += n
         n == 0 && return (splits, swaps)
     end

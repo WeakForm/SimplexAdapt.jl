@@ -41,8 +41,8 @@ const BoundaryFacet = @NamedTuple{k::Int32, i::Int32, o::Int32, m::Int32}
 
 Scratch buffers and visited marks of the operators on `a` (one per worker; see CONTRIBUTING.md, "Data layout"). The
 cavity `C` is `cavity`, its boundary `∂C` is `boundary`; the star `B(p, ∂C)` evaluated last is `star` with `startag`,
-`starvol` (Euclidean volumes) and `starnbr`, whose entries are `r > 0` for the outer simplex of `boundary[r]` and
-`r < 0` for the new simplex `star[-r]`.
+`starvol` (Euclidean volumes), `starquality` (qualities, NaN for ghosts; complete after a valid `evaluate`) and
+`starnbr`, whose entries are `r > 0` for the outer simplex of `boundary[r]` and `r < 0` for the new simplex `star[-r]`.
 """
 struct Workspace{d,N,T}
     incavity::Marks                              # simplices of C
@@ -50,20 +50,22 @@ struct Workspace{d,N,T}
     vmarks::Marks                                # vertices
     cavity::Vector{Int32}
     boundary::Vector{BoundaryFacet}
-    ball::Vector{Int32}                          # ball of p (Proposition 1), seed searches, edge lists
+    ball::Vector{Int32}                          # balls for seed searches, edge lists and stamps
     star::Vector{SVector{N,Int32}}
     startag::Vector{Int32}
     starvol::Vector{T}
+    starquality::Vector{T}
     starnbr::Vector{SVector{N,Int32}}
     slots::Vector{Int32}                         # simplex slots of the star once applied
-    cellkeys::Vector{NTuple{N,Int32}}            # sorted vertex sets (Proposition 1)
     facetkeys::Vector{Tuple{NTuple{d,Int32},Int32,Int32}}   # (vertex set, new simplex or 0, local facet or ∂C entry)
     removed::Vector{Int32}                       # vertices removed with C
     tagvolume::Vector{Tuple{Int32,T,T}}          # (cell tag, change of volume, scale)
     surfchange::Vector{T}                        # change of measure per surface
     surfscale::Vector{T}
     set::Vector{Int32}                           # surface set of a new vertex
+    candidates::Vector{Int32}                    # re-insertion vertices of a swap
     edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (key, v, w, simplex containing (v, w)); key: a length or quality
+    rejected::Vector{Tuple{Int32,Int32,Int}}     # (v, w, time) of the edges a pass rejected (see `isrejected`)
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
     applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
     swapout::Base.RefValue{Bool}                 # the last split or collapse was rejected by a test after which
@@ -73,9 +75,10 @@ end
 
 function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
-                            T[], SVector{N,Int32}[], Int32[], NTuple{N,Int32}[], Tuple{NTuple{d,Int32},Int32,Int32}[],
+                            T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
-                            Int32[], Tuple{T,Int32,Int32,Int32}[], Ref(false), Ref(zero(Int32)), Ref(false), Ref(0))
+                            Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], Ref(false),
+                            Ref(zero(Int32)), Ref(false), Ref(0))
 end
 
 # reject a split or collapse at a test after which Caplan swaps the edge out instead (Alg. 3.4, lines 12–15, 18–21;
@@ -87,13 +90,12 @@ swapout!(ws::Workspace) = (ws.swapout[] = true; false)
 
 Evaluation of the insertion of a star `B(p, ∂C)`. `valid`: every new real simplex is visible (Caplan eq. 3.4), no
 simplex is repeated (Proposition 1, p. 49) and the volume of every cell tag and the measure of every surface are
-conserved; `visible`: the first of these holds (it is tested first). `qmin`: worst quality of the new real simplices;
-`ℓmin`, `ℓmax`: extreme lengths of the edges at `p`; `volume`: metric volume (Caplan eq. 2.14) and `count`: number
-of the new real simplices. Only `valid` and `visible` are set when `valid` is false.
+conserved. `qmin`: worst quality of the new real simplices; `ℓmin`, `ℓmax`: extreme lengths of the edges at `p`;
+`volume`: metric volume (Caplan eq. 2.14) and `count`: number of the new real simplices. Only `valid` is set when it is
+false.
 """
 struct Insertion{T}
     valid::Bool
-    visible::Bool
     qmin::T
     ℓmin::T
     ℓmax::T
@@ -105,11 +107,13 @@ end
 # Slots: the only places where simplices and vertices are created and freed
 
 # a slot for a new simplex (its contents are set by the caller)
-function newcell!(::Workspace{d,N}, a::Adaptation) where {d,N}
+function newcell!(::Workspace{d,N,T}, a::Adaptation) where {d,N,T}
     isempty(a.freecells) || return pop!(a.freecells)
     push!(a.cells, zero(SVector{N,Int32}))
     push!(a.nbr, zero(SVector{N,Int32}))
     push!(a.tag, zero(Int32))
+    push!(a.quality, T(NaN))
+    push!(a.stamp, 0)
     return Int32(length(a.cells))
 end
 
@@ -127,6 +131,7 @@ function newvertex!(::Workspace, a::Adaptation, x, M, bcell, geo, frozen)
     if isempty(a.freeverts)
         push!(a.x, x)
         push!(a.M, M)
+        push!(a.detM, det(M))
         push!(a.bcell, bcell)
         push!(a.geo, geo)
         push!(a.vcell, 0)
@@ -134,7 +139,7 @@ function newvertex!(::Workspace, a::Adaptation, x, M, bcell, geo, frozen)
         return Int32(length(a.x))
     end
     v = pop!(a.freeverts)
-    a.x[v], a.M[v], a.bcell[v], a.geo[v], a.vcell[v], a.frozen[v] = x, M, bcell, geo, 0, frozen
+    a.x[v], a.M[v], a.detM[v], a.bcell[v], a.geo[v], a.vcell[v], a.frozen[v] = x, M, det(M), bcell, geo, 0, frozen
     return v
 end
 
@@ -147,12 +152,14 @@ end
 # ---------------------------------------------------------------------------------------------------------------------
 # Cavities
 
-# the simplices reachable from simplex k across facets opposite local vertices u with cross(u), into buf
-function march!(buf, ws::Workspace{d,N}, a::Adaptation, k, cross::F) where {d,N,F}
+# the simplices reachable from simplex k across facets opposite local vertices u with cross(u), into buf, in the order
+# they are found; only up to the first simplex l with stop(l), which is then the last one
+function march!(buf, ws::Workspace{d,N}, a::Adaptation, k, cross::F, stop::G = Returns(false)) where {d,N,F,G}
     empty!(buf)
     reset!(ws.visited, length(a.cells))
     mark!(ws.visited, k)
     push!(buf, k)
+    stop(k) && return buf
     j = 1
     while j <= length(buf)
         c, n = a.cells[buf[j]], a.nbr[buf[j]]
@@ -160,6 +167,7 @@ function march!(buf, ws::Workspace{d,N}, a::Adaptation, k, cross::F) where {d,N,
             (cross(c[i]) && !ismarked(ws.visited, n[i])) || continue
             mark!(ws.visited, n[i])
             push!(buf, n[i])
+            stop(n[i]) && return buf
         end
         j += 1
     end
@@ -178,15 +186,17 @@ ball!(buf, ws::Workspace, a::Adaptation, v) = march!(buf, ws, a, a.vcell[v], u -
     shell!(buf, ws, a, v, w, k = 0) -> buf
 
 All simplices containing the edge `(v, w)`, by marching across the facets containing it from simplex `k` if it
-contains the edge, else from one found in the ball of `v`. Empty if `(v, w)` is no edge. `buf` must not be `ws.ball`.
+contains the edge, else from the first one found in the ball of `v`. Empty if `(v, w)` is no edge. `buf` must not be
+`ws.ball`.
 """
 function shell!(buf, ws::Workspace, a::Adaptation, v, w, k = 0)
     buf === ws.ball && throw(ArgumentError("the shell cannot be built in the ball buffer"))
     seed = Int32(k)
     if !(1 <= k <= length(a.cells) && !isfree(a.cells[k]) && v in a.cells[k] && w in a.cells[k])
-        j = a.vcell[v] == 0 ? nothing : findfirst(l -> w in a.cells[l], ball!(ws.ball, ws, a, v))
-        j === nothing && return empty!(buf)
-        seed = ws.ball[j]
+        a.vcell[v] == 0 && return empty!(buf)
+        march!(ws.ball, ws, a, a.vcell[v], u -> u != v, l -> w in a.cells[l])   # the ball of v up to the edge
+        seed = ws.ball[end]
+        w in a.cells[seed] || return empty!(buf)
     end
     return march!(buf, ws, a, seed, u -> u != v && u != w)
 end
@@ -253,38 +263,76 @@ function cavity!(ws::Workspace{d,N}, a::Adaptation) where {d,N}
 end
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Rejections remembered by a pass
+
+"""
+    isrejected(ws, a, n, v, w) -> Bool
+
+Whether the operation on the edge `(v, w)` with the cavity `ws.cavity` was rejected (an entry `(v, w, t)` among the
+first `n` of `ws.rejected`, sorted) and no simplex of the cavity has changed since time `t` (its stamp, see
+CONTRIBUTING.md, "Data layout"). Then it would be rejected again, as long as the acceptance bounds have not widened:
+the evaluation depends only on the simplices of `C`, the coordinates and metrics of their vertices, and the outer
+simplices of `∂C` (Proposition 1 too, see `isunique`), whose replacement stamps the simplex of `C` next to them.
+"""
+function isrejected(ws::Workspace, a::Adaptation, n, v, w)
+    j = searchsortedfirst(view(ws.rejected, 1:n), (v, w, 0))
+    (j <= n && ws.rejected[j][1] == v && ws.rejected[j][2] == w) || return false
+    t = ws.rejected[j][3]
+    return all(k -> a.stamp[k] <= t, ws.cavity)
+end
+
+# record that the operation on the edge (v, w) is rejected now
+rejected!(ws::Workspace, a::Adaptation, v, w) = push!(ws.rejected, (Int32(v), Int32(w), a.clock[]))
+
+# keep the rejections recorded after the first n entries, sorted for `isrejected`
+function nextrejected!(ws::Workspace, n)
+    deleteat!(ws.rejected, 1:n)
+    return sort!(ws.rejected; alg = QuickSort)
+end
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Evaluation of the insertion of B(p, ∂C), without modifying the mesh
 
 # does the facet f of ∂C contain p
 containsp(a, f::BoundaryFacet, p) = (c = a.cells[f.k]; p in c && c[f.i] != p)
 
 """
-    star!(ws, a, p, xp) -> Bool
+    star!(ws, a, p, xp, Mp = nothing; qmin = -Inf) -> Bool
 
 Build the star `B(p, ∂C)` of the vertex `p` at `xp` (Caplan eq. 3.3): on every facet of `∂C` not containing `p`, the
 simplex of `C` owning it with the opposite vertex replaced by `p`, with its tag. False as soon as a new real simplex
-is not visible, i.e. has no positive volume (Caplan eq. 3.4), or would be made from a ghost (`p` beyond the boundary).
+is not visible, i.e. has no positive volume (Caplan eq. 3.4), or would be made from a ghost (`p` beyond the boundary);
+given the metric `Mp` of `p`, also as soon as one has a quality below `qmin` (Caplan eqs. 2.14, 2.17). Each simplex
+is tested as soon as it is built, so that a rejected star is mostly built in part only.
 """
-function star!(ws::Workspace{d,N,T}, a::Adaptation, p, xp) where {d,N,T}
+function star!(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp = nothing; qmin = T(-Inf)) where {d,N,T}
     ws.applicable[] = 0                          # the star evaluated last is replaced
     empty!(ws.star)
     empty!(ws.startag)
     empty!(ws.starvol)
+    empty!(ws.starquality)
     empty!(ws.starnbr)
+    δp = Mp === nothing ? zero(T) : det(Mp)
     for (b, f) in enumerate(ws.boundary)
         containsp(a, f, p) && continue
         c = a.cells[f.k]
         new = setindex(c, p, f.i)
-        vol = zero(T)
+        vol, q = zero(T), T(NaN)
         if !isghost(new)
             isghost(c) && return false
             xs = map(v -> v == p ? xp : a.x[v], new)
-            normvolume(xs) > VISTOL || return false
             vol = volume(xs)
+            normvolume(xs, vol) > VISTOL || return false
+            if Mp !== nothing
+                M, δ = elementmetric(map(v -> v == p ? Mp : a.M[v], new), map(v -> v == p ? δp : a.detM[v], new))
+                q = quality(xs, M, δ, vol)
+                q < qmin && return false
+            end
         end
         push!(ws.star, new)
         push!(ws.startag, a.tag[f.k])
         push!(ws.starvol, vol)
+        push!(ws.starquality, q)
         push!(ws.starnbr, setindex(zero(SVector{N,Int32}), Int32(b), f.i))
     end
     return true
@@ -293,23 +341,12 @@ end
 """
     isunique(ws, a, p) -> Bool
 
-Proposition 1 (Caplan p. 49): no simplex of the star is already in the remainder `R` of the ball of `p` outside `C`.
-`R` is empty unless `p` is an existing vertex on `∂C` or outside `C`.
+Proposition 1 (Caplan p. 49): no simplex of the star `B(p, ∂C)` is already in the remainder `R` of the ball of `p`
+outside `C`. In a valid state, the vertices of a facet lie in exactly two simplices (invariant 3), so a simplex with
+the vertices of the new simplex on the facet `f` of `∂C` is the outer simplex of `f`, and no two new simplices have
+the same vertices: the test is whether the outer simplex of a facet is that facet joined to `p`. Needs `cavity!`.
 """
-function isunique(ws::Workspace, a::Adaptation, p)
-    (p <= length(a.vcell) && a.vcell[p] > 0) || return true                         # p is a new vertex
-    onboundary = any(f -> containsp(a, f, p), ws.boundary)
-    onboundary || !ismarked(ws.incavity, a.vcell[p]) || return true                # p inside C: ball(p) ⊆ C
-    sets = empty!(ws.cellkeys)
-    for c in ws.star
-        push!(sets, Tuple(sort(c)))
-    end
-    for k in ball!(ws.ball, ws, a, p)
-        ismarked(ws.incavity, k) || push!(sets, Tuple(sort(a.cells[k])))
-    end
-    sort!(sets; alg = QuickSort)
-    return all(j -> sets[j] != sets[j+1], 1:length(sets)-1)
-end
+isunique(ws::Workspace, a::Adaptation, p) = !any(f -> a.cells[f.o][f.m] == p, ws.boundary)
 
 """
     connect!(ws, a, p) -> Bool
@@ -424,26 +461,26 @@ end
 Evaluate the insertion of the star `B(p, ∂C)` for the cavity `ws.cavity` (prepared by `cavity!`) and the re-insertion
 vertex `p` at `xp` with metric `Mp`, without modifying the mesh. `p` may be an existing vertex (then its coordinates
 and metric are taken from `xp`, `Mp`) or `nextvertex(ws, a)`. A new simplex of a quality below `qmin` makes the
-insertion invalid; this cheap test comes right after visibility, before Proposition 1, the matching and conservation,
-since it rejects most candidates of a pass. After a valid evaluation, `apply!(ws, a, p)` performs the insertion.
+insertion invalid; this cheap test comes with visibility, as each new simplex is built (see `star!`), before
+Proposition 1, the matching and conservation, since it rejects most candidates of a pass. After a valid evaluation,
+`apply!(ws, a, p)` performs the insertion.
 """
 function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp; qmin = T(-Inf)) where {d,N,T}
     ws.applicable[] = 0
-    invalid(visible) = Insertion(false, visible, T(NaN), T(NaN), T(NaN), T(NaN), 0)
-    star!(ws, a, p, xp) || return invalid(false)
+    invalid = Insertion(false, T(NaN), T(NaN), T(NaN), T(NaN), 0)
+    star!(ws, a, p, xp, Mp; qmin) || return invalid
+    isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid
     q, volume, count = T(Inf), zero(T), 0
+    δp = det(Mp)
     for (j, c) in enumerate(ws.star)
         isghost(c) && continue
-        M = elementmetric(map(v -> v == p ? Mp : a.M[v], c))                    # (Caplan eq. 2.14)
-        q = min(q, quality(map(v -> v == p ? xp : a.x[v], c), M))
-        q < qmin && return invalid(true)
-        volume += sqrt(det(M)) * ws.starvol[j]
+        q = min(q, ws.starquality[j])
+        volume += sqrt(maximum(map(v -> v == p ? δp : a.detM[v], c))) * ws.starvol[j]     # (Caplan eq. 2.14)
         count += 1
     end
-    isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid(true)
     ℓmin, ℓmax = edgerange(ws, a, ws.star, p, xp, Mp)
     ws.applicable[] = p
-    return Insertion(true, true, q, ℓmin, ℓmax, volume, count)
+    return Insertion(true, q, ℓmin, ℓmax, volume, count)
 end
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -455,11 +492,12 @@ end
 Replace the cavity by the star evaluated last for `p` (CONTRIBUTING.md, "Orientation", "Tags through operators"): the
 simplices of `C` are freed, the new ones take their neighbors from `ws.starnbr`, `vcell` is updated and the vertices
 inside `C` (other than `p`) are freed. A new vertex `p` must have been created by `newvertex!` before. Coordinates and
-metric of `p` are left to the caller.
+metric of `p` are left to the caller. The new simplices and the outer simplices of `∂C` are stamped.
 """
 function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
     ws.applicable[] == p || error("apply! needs a valid evaluation of the insertion of vertex $p")
     ws.applicable[] = 0
+    t = a.clock[] += 1
     # vertices inside C: on no facet of ∂C
     reset!(ws.vmarks, length(a.x))
     for f in ws.boundary, v in deleteat(a.cells[f.k], f.i)
@@ -483,11 +521,14 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
         k = ws.slots[j]
         a.cells[k] = c
         a.tag[k] = ws.startag[j]
+        a.quality[k] = ws.starquality[j]
+        a.stamp[k] = t
         a.nbr[k] = map(r -> r < 0 ? ws.slots[-r] : ws.boundary[r].o, ws.starnbr[j])
         for r in ws.starnbr[j]
             r > 0 || continue
             f = ws.boundary[r]
             a.nbr[f.o] = setindex(a.nbr[f.o], k, f.m)
+            a.stamp[f.o] = t                                        # a neighbor replaced
         end
         isghost(c) || foreach(v -> a.vcell[v] = k, c)
     end
@@ -499,11 +540,17 @@ end
     relocate!(ws, a, p, x, M, k)
 
 Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball re-inserted from
-`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1).
+`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1). The simplices of the ball of `p`
+get their new qualities and are stamped.
 """
 function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
     ws.applicable[] = 0
-    a.x[p], a.M[p], a.bcell[p] = x, M, k
+    a.x[p], a.M[p], a.detM[p], a.bcell[p] = x, M, det(M), k
+    t = a.clock[] += 1
+    for l in ball!(ws.ball, ws, a, p)
+        isghost(a.cells[l]) || (a.quality[l] = cellquality(a, a.cells[l]))
+        a.stamp[l] = t
+    end
     return a
 end

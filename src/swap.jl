@@ -1,14 +1,11 @@
 # Edge swaps (Caplan Table 3.1, Alg. 3.2 and 3.3, pp. 50, 54–55): the shell of an edge, re-inserted from one of its
 # vertices. Design: CONTRIBUTING.md, "Method", "Boundaries".
 
-# quality of the real simplex c in the metric of its vertex of largest determinant (Caplan eqs. 2.14, 2.17)
-cellquality(a::Adaptation, c) = quality(a.x[c], elementmetric(a.M[c]))
-
-# worst quality of the real simplices among cs, whose vertices are all in the mesh
-function worstquality(a::Adaptation{d,N,T}, cs) where {d,N,T}
+# worst quality of the real simplices among the slots ks
+function worstquality(a::Adaptation{d,N,T}, ks) where {d,N,T}
     q = T(Inf)
-    for c in cs
-        isghost(c) || (q = min(q, cellquality(a, c)))
+    for k in ks
+        isghost(a.cells[k]) || (q = min(q, a.quality[k]))
     end
     return q
 end
@@ -21,17 +18,25 @@ vertex `p` of the shell, other than `v` and `w`, whose star has the best worst q
 that quality exceeds `q0`, the edges at `p` stay within `[ℓmin, ℓmax]` (the edge length range of the mesh, so that
 swaps never widen it) and the insertion is valid (see `evaluate`). Geometry hierarchy (Caplan p. 51): `p` must lie on
 every surface containing the edge, and edges on `d - 1` or more surfaces (Caplan's geometry Edges) are not swapped.
+`swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)` does the same for the shell of the edge in `ws.cavity`.
 """
-function swapedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax, k = 0) where {d,N,T}
-    isempty(shell!(ws.cavity, ws, a, v, w, k)) && return false
+function swapedge!(ws::Workspace, a::Adaptation, v, w, q0, ℓmin, ℓmax, k = 0)
+    return !isempty(shell!(ws.cavity, ws, a, v, w, k)) && swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)
+end
+
+function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax) where {d,N,T}
     cavity!(ws, a)
     surfaces = edgesurfaces!(ws, a, v, w)
     length(surfaces) >= d - 1 && return false                      # no swap along a geometry Edge (Caplan p. 51)
+    candidates = empty!(ws.candidates)                              # every vertex of N(C) once
+    reset!(ws.vmarks, length(a.x))
+    for l in ws.cavity, p in a.cells[l]
+        (p == 0 || p == v || p == w || ismarked(ws.vmarks, p)) && continue  # (Caplan Alg. 3.3, line 7)
+        mark!(ws.vmarks, p)
+        surfaces ⊆ a.geosets[a.geo[p]] && push!(candidates, p)     # g_p ⪯ g_e (Caplan Alg. 3.3, line 9)
+    end
     best, qbest = zero(Int32), T(q0)
-    for (j, l) in enumerate(ws.cavity), p in a.cells[l]
-        (p == 0 || p == v || p == w) && continue                    # (Caplan Alg. 3.3, line 7)
-        findfirst(m -> p in a.cells[m], ws.cavity) == j || continue # every vertex of N(C) once
-        surfaces ⊆ a.geosets[a.geo[p]] || continue                  # g_p ⪯ g_e (Caplan Alg. 3.3, line 9)
+    for p in candidates
         # lines 12–20 of Caplan Alg. 3.3, but strictly better than the best so far: every swap then raises the sorted
         # list of qualities of the mesh, so swap passes end (`qmin` only rejects the worse candidates early)
         s = evaluate(ws, a, p, a.x[p], a.M[p]; qmin = qbest)
@@ -52,7 +57,7 @@ function badedges!(ws::Workspace{d,N}, a::Adaptation, qt) where {d,N}
     edges = empty!(ws.edges)
     for (k, c) in enumerate(a.cells)
         (isfree(c) || isghost(c)) && continue
-        q = cellquality(a, c)
+        q = a.quality[k]
         q > qt && continue
         for j in 2:N, i in 1:j-1
             push!(edges, (q, minmax(c[i], c[j])..., Int32(k)))
@@ -73,23 +78,38 @@ end
 Swap the edges whose shell has a simplex of quality at most `qt`, each with the worst quality of its shell as `q0`
 (see `swapedge!`; Caplan Alg. 3.2), those of the worst simplices first, until an iteration swaps nothing or for
 `maxiter` iterations (Caplan p. 53: until no change for `qt = 0.4`, five iterations for `qt = 0.8`). The edge length
-range of the mesh is taken at the start of every iteration and never widens. With `debug`, the state is checked after
-every swap.
+range of the mesh is taken at the start of every iteration and never widens, so a shell whose swap was rejected is not
+evaluated again until it changes (see `isrejected`). With `debug`, the state is checked after every swap.
 """
-function swapedges!(ws::Workspace, a::Adaptation, qt; maxiter = typemax(Int), debug = false)
+function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(Int), debug = false) where {d,N,T}
     total = 0
+    empty!(ws.rejected)
+    ℓmin, ℓmax, extreme = T(Inf), zero(T), true
     for _ in 1:maxiter
-        (; ℓmin, ℓmax) = extremes(a)                                # (Caplan Alg. 3.3, lines 1–2), O(n)
-        n = 0
+        # (Caplan Alg. 3.3, lines 1–2), O(n): a swap removes only its edge and creates edges within the range, so the
+        # range changes only if a swap removed an edge of extreme length
+        extreme && ((; ℓmin, ℓmax) = extremes(a))
+        n, old, extreme = 0, length(ws.rejected), false
         for (_, v, w, k) in badedges!(ws, a, qt)
             # earlier swaps may have removed the edge (empty shell) or changed its shell
             isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
-            q0 = worstquality(a, (a.cells[l] for l in ws.cavity))  # (Caplan Alg. 3.2, line 4)
+            # a shell unchanged since its swap was rejected: q0 is the same and the length range only narrows
+            if isrejected(ws, a, old, v, w)
+                rejected!(ws, a, v, w)
+                continue
+            end
+            q0 = worstquality(a, ws.cavity)                         # (Caplan Alg. 3.2, line 4)
             q0 > qt && continue                                     # (Caplan Alg. 3.2, line 5)
-            swapedge!(ws, a, v, w, q0, ℓmin, ℓmax, ws.cavity[1]) || continue  # a fresh hint for the shell
+            if !swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)
+                rejected!(ws, a, v, w)
+                continue
+            end
+            ℓ = edgelength(a.M[v], a.M[w], a.x[w] - a.x[v])
+            extreme |= ℓ == ℓmin || ℓ == ℓmax
             n += 1
             debug && check(a)
         end
+        nextrejected!(ws, old)
         total += n
         n == 0 && break
     end

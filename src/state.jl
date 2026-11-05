@@ -15,6 +15,7 @@ cell tags `a` and `b`. `geosets[geo[v]]` is the sorted set of surfaces vertex `v
 struct Adaptation{d,N,T,L}
     x::Vector{SVector{d,T}}
     M::Vector{SMatrix{d,d,T,L}}
+    detM::Vector{T}                  # det(M[v]), for the element metric (Caplan eq. 2.14)
     bcell::Vector{Int32}
     geo::Vector{Int32}
     vcell::Vector{Int32}
@@ -22,6 +23,9 @@ struct Adaptation{d,N,T,L}
     cells::Vector{SVector{N,Int32}}
     nbr::Vector{SVector{N,Int32}}
     tag::Vector{Int32}
+    quality::Vector{T}               # quality of the real simplex in a slot (see `cellquality`), NaN for a ghost
+    stamp::Vector{Int}               # time of the last change of a simplex slot (see "Data layout")
+    clock::Base.RefValue{Int}        # number of mesh changes so far: the time of the last one
     freecells::Vector{Int32}
     freeverts::Vector{Int32}
     surfaces::Vector{Tuple{Int32,Int32}}
@@ -122,8 +126,13 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
     fixed .|= length.(sets) .>= d
 
     # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
-    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, fixed, cs, nbr, tag, Int32[], Int32[],
-                                surfaces, geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
+    a = Adaptation{d,N,T,d * d}(collect(x), M, det.(M), copy(vcell), geo, vcell, fixed, cs, nbr, tag,
+                                fill(T(NaN), length(cs)), zeros(Int, length(cs)), Ref(0), Int32[], Int32[], surfaces,
+                                geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
+    for k in eachindex(rc)
+        a.quality[k] = cellquality(a, cs[k])
+    end
+
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)
     append!(a.surfmeasure, sm)
@@ -169,6 +178,9 @@ function classify(cells, nbr, tag, nv, surfaces; grow = false)
     return unique!.(sets)
 end
 
+# quality of the real simplex c in the metric of its vertex of largest determinant (Caplan eqs. 2.14, 2.17)
+cellquality(a::Adaptation, c) = quality(a.x[c], elementmetric(a.M[c], a.detM[c])...)
+
 # measure of a k-simplex embedded in ℝ^d
 function simplexmeasure(xs::SVector{K,SVector{d,T}}) where {K,d,T}
     J = SMatrix{d,K - 1,T}(ntuple(n -> xs[(n - 1) ÷ d + 2][(n - 1) % d + 1] - xs[1][(n - 1) % d + 1], Val(d * (K - 1))))
@@ -208,12 +220,15 @@ function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
     bad(msg) = error("invalid adaptation state: " * msg)
     nv = length(a.x)
     live = .!isfree.(a.cells)
+    all(<=(a.clock[]), a.stamp) || bad("a simplex slot is stamped later than the last mesh change")
     for (k, c) in enumerate(a.cells)
         live[k] || continue
         allunique(c) || bad("simplex $k has repeated vertices $c")
         all(v -> v == 0 || (1 <= v <= nv && a.vcell[v] > 0), c) || bad("simplex $k refers to removed vertices: $c")
         count(iszero, c) <= 1 || bad("simplex $k has more than one ghost vertex: $c")
-        isghost(c) || volume(a.x[c]) > 0 || bad("simplex $k has non-positive volume $(volume(a.x[c]))")
+        isghost(c) && continue
+        volume(a.x[c]) > 0 || bad("simplex $k has non-positive volume $(volume(a.x[c]))")
+        isapprox(a.quality[k], cellquality(a, c); rtol) || bad("the cached quality of simplex $k is out of date")
     end
     # adjacency equals the one recomputed from scratch (covers symmetry, shared facets, closedness, uniqueness)
     nbr = try
@@ -239,6 +254,7 @@ function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
     for v in 1:nv
         k = a.vcell[v]
         k == 0 && continue
+        isapprox(a.detM[v], det(a.M[v]); rtol) || bad("the metric determinant of vertex $v is out of date")
         live[k] && !isghost(a.cells[k]) && v in a.cells[k] ||
             bad("vcell of vertex $v is $k, which is no live real simplex containing it")
     end
