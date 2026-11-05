@@ -303,12 +303,15 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    58 % (sorting the candidates 8 %, evaluations 20 %), split passes 30 % (swap-outs 14 %, `longedges!` with a ball per
    vertex 8 %), smoothing 9 %, collapses 3 %. Known costs: the √2 split passes accept about 450 000 swap-outs on cycle
    5 (730 000 on the avro input), the same edges again and again (up to 12 times per pass on cycle 4) while splits
-   trickle in; bounding the new edges of a swap-out by the length of the swapped edge cut them by 4 times on cycle 4
-   but also the number of simplices by 4 %, and failed the layer test of `test/adapt.jl` (0.79 times the complexity),
-   so it needs a decision on the schedule. Results still depend in the last bit on the platform and, in 3D, on the
-   inlining of StaticArrays' 3 × 3 determinant; memory locality (renumbering) is untried. Before threading: `edgegeo!`
-   may append to the shared `a.geosets`, `a.clock` is shared, and `locate` uses a deterministic walk that can cycle on
-   non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
+   trickle in; bounding the new edges of a swap-out by the length of the swapped edge cut them by 4 times on cycle 4 but
+   also the number of simplices by 4 %, and failed the layer test of `test/adapt.jl` (0.79 times the complexity);
+   bounding swap-outs by the worst quality of the shell instead of the mesh (no cycles) halved the split time on cycle 4
+   but lowered the quasi-unit edges from 0.93 to 0.85 and the simplices above quality 0.8 from 45 to 28 %: the swap-outs
+   that lower the local quality make room for later splits, so a change needs a decision on the schedule. Results still
+   depend in the last bit on the platform and, in 3D, on the inlining of StaticArrays' 3 × 3 determinant; memory
+   locality (renumbering) is untried. Before threading: `edgegeo!` may append to the shared `a.geosets`, `a.clock` is
+   shared, and `locate` uses a deterministic walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a
+   stochastic walk terminates).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. Later, by demand: curved boundaries through `project`, parallel adaptation (partitioned, interfaces frozen and
