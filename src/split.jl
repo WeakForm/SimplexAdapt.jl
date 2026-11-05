@@ -45,18 +45,19 @@ function splitedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, k = 0; ℓmin = z
     return true
 end
 
-# shortest edge and worst simplex of the mesh
+# shortest and longest edge and worst simplex quality of the mesh
 function extremes(a::Adaptation{d,N,T}) where {d,N,T}
-    ℓmin, qmin = T(Inf), T(Inf)
+    ℓmin, ℓmax, qmin = T(Inf), zero(T), T(Inf)
     for c in a.cells
         (isfree(c) || isghost(c)) && continue
         xs, Ms = a.x[c], a.M[c]
         qmin = min(qmin, quality(xs, elementmetric(Ms)))
         for j in 2:N, i in 1:j-1
-            ℓmin = min(ℓmin, edgelength(Ms[i], Ms[j], xs[j] - xs[i]))
+            ℓ = edgelength(Ms[i], Ms[j], xs[j] - xs[i])
+            ℓmin, ℓmax = min(ℓmin, ℓ), max(ℓmax, ℓ)
         end
     end
-    return ℓmin, qmin
+    return (; ℓmin, ℓmax, qmin)
 end
 
 # the edges longer than ℓt, each with a simplex containing it, longest first (Caplan Alg. 3.5, lines 7–12)
@@ -86,7 +87,8 @@ create edges shorter than the shortest edge of the mesh, clamped to `[1/2, √2/
 """
 function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sqrt(T(2)) : T(Inf), qmin = nothing,
                      debug = false) where {d,N,T}
-    ℓmin, qworst = extremes(a)
+    e = extremes(a)
+    ℓmin, qworst = e.ℓmin, e.qmin
     qlimit = qmin === nothing ? qworst : T(qmin)
     # Caplan Alg. 3.5 (lines 1–3) only clamps from below; the upper bound, the lower end of the quasi-unit range (Caplan
     # eq. 2.16), lets a mesh without short edges be refined: otherwise no edge shorter than 2ℓmin could be split

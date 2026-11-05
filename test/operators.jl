@@ -14,7 +14,8 @@ ncells(a) = count(c -> !isfree(c) && !isghost(c), a.cells)
                                                           qmin in (nothing, 0.0)
         a, ws = kuhnstate(2, d, metric)
         ℓt = sqrt(2)
-        ℓ0, q0 = SimplexAdapt.extremes(a)
+        e = SimplexAdapt.extremes(a)
+        ℓ0, q0 = e.ℓmin, e.qmin
         n0 = ncells(a)
         n = splitedges!(ws, a, ℓt; qmin, debug = true)
         @test ncells(a) > n0 || n == 0
