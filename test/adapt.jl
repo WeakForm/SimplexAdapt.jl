@@ -78,6 +78,37 @@ end
     @test all(>(0), swaps)
 end
 
+# the split pass as without the rejection memory: every long edge is evaluated in every repeat
+function referencesplits!(ws, a::Adaptation{d}, ℓt; qmin, fdof = d == 4 ? sqrt(2) : Inf) where {d}
+    e = extremes(a)
+    qlimit = min(e.qmin, qmin)
+    while true
+        n = 0
+        for (ℓ, v, w, k) in SimplexAdapt.longedges!(ws, a, ℓt)
+            if splitedge!(ws, a, v, w, k; ℓmin = ℓ > 2 ? 1 / 2 : sqrt(2) / 2, qmin = qlimit, fdof)
+                n += 1
+            elseif ws.swapout[]
+                swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
+            end
+        end
+        n == 0 && return a
+    end
+end
+
+@testset "rejection memory of split passes, d = $d" for d in 2:4
+    # the same mesh as without the memory: refinement of a Kuhn mesh in random metrics, with swapout and a quality
+    # floor that rejects splits in every repeat
+    for seed in 1:2
+        metric = randmetric(Xoshiro(seed), d)
+        a, ws = kuhnstate(2, d, x -> 6 * metric(x))
+        b = deepcopy(a)
+        splitedges!(ws, a, sqrt(2); qmin = 0.2, swapout = true)
+        referencesplits!(Workspace(b), b, sqrt(2); qmin = 0.2)
+        @test a.cells == b.cells && a.x == b.x
+        @test check(a)
+    end
+end
+
 @testset "swapout flag and allocations, d = $d" for d in 2:4
     a, ws = kuhnstate(2, d)
     foreach(v -> sizehint!(v, 2length(v)), (a.cells, a.nbr, a.tag, a.x, a.M, a.bcell, a.geo, a.vcell, a.frozen))
