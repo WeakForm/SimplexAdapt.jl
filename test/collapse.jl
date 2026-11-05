@@ -186,6 +186,33 @@ end
         @test ws.inconsistent[] == 0
     end
 
+    @testset "Proposition 1 from the outer simplices" begin
+        # Proposition 1 by definition: no simplex of the star is twice in it or in the ball of p outside C
+        function unique_by_definition(ws, a, p)
+            sets = [sort(setindex(a.cells[f.k], p, f.i)) for f in ws.boundary if !SimplexAdapt.containsp(a, f, p)]
+            append!(sets, [sort(a.cells[k]) for k in ball!(ws.ball, ws, a, p) if !(k in ws.cavity)])
+            return allunique(sets)
+        end
+        # cavities: the simplices k, and balls and shells of their vertices; re-insertion vertices: those of the cavity
+        # and its outer simplices. All simplices of a Kuhn mesh, those around the crack of crackstate
+        a, ws, t, p = crackstate(d)
+        around = unique(k for v in (p, t...) for k in ball!(ws.ball, ws, a, v))
+        nonunique, mismatches = 0, 0
+        for (a, ws, ks) in ((kuhnstate(2, d)..., nothing), (a, ws, around)), k in something(ks, livecells(a))
+            u, w = filter(!iszero, a.cells[k])
+            for cavity in ([k], ball!(Int32[], ws, a, u), shell!(Int32[], ws, a, u, w))
+                copy!(ws.cavity, cavity)
+                cavity!(ws, a)
+                for f in ws.boundary, p in a.cells[f.o]
+                    p == 0 && continue
+                    nonunique += !isunique(ws, a, p)
+                    mismatches += isunique(ws, a, p) != unique_by_definition(ws, a, p)
+                end
+            end
+        end
+        @test nonunique > 0 && mismatches == 0
+    end
+
     @testset "allocations and inference" begin
         a, ws = kuhnstate(2, d)
         # an edge on a face from a vertex on more surfaces: the complete evaluation, including geometric fidelity

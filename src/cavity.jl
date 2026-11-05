@@ -50,13 +50,12 @@ struct Workspace{d,N,T}
     vmarks::Marks                                # vertices
     cavity::Vector{Int32}
     boundary::Vector{BoundaryFacet}
-    ball::Vector{Int32}                          # ball of p (Proposition 1), seed searches, edge lists
+    ball::Vector{Int32}                          # balls for seed searches, edge lists and stamps
     star::Vector{SVector{N,Int32}}
     startag::Vector{Int32}
     starvol::Vector{T}
     starnbr::Vector{SVector{N,Int32}}
     slots::Vector{Int32}                         # simplex slots of the star once applied
-    cellkeys::Vector{NTuple{N,Int32}}            # sorted vertex sets (Proposition 1)
     facetkeys::Vector{Tuple{NTuple{d,Int32},Int32,Int32}}   # (vertex set, new simplex or 0, local facet or ∂C entry)
     removed::Vector{Int32}                       # vertices removed with C
     tagvolume::Vector{Tuple{Int32,T,T}}          # (cell tag, change of volume, scale)
@@ -74,7 +73,7 @@ end
 
 function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
-                            T[], SVector{N,Int32}[], Int32[], NTuple{N,Int32}[], Tuple{NTuple{d,Int32},Int32,Int32}[],
+                            T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
                             Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], Ref(false),
                             Ref(zero(Int32)), Ref(false), Ref(0))
@@ -266,8 +265,7 @@ Whether the operation on the edge `(v, w)` with the cavity `ws.cavity` was rejec
 first `n` of `ws.rejected`, sorted) and no simplex of the cavity has changed since time `t` (its stamp, see
 CONTRIBUTING.md, "Data layout"). Then it would be rejected again, as long as the acceptance bounds have not widened:
 the evaluation depends only on the simplices of `C`, the coordinates and metrics of their vertices, and the outer
-simplices of `∂C`, whose replacement stamps the simplex of `C` next to them. That holds for Proposition 1 as well: in a
-valid state, a simplex with the vertices of a new simplex contains its facet of `∂C`, so it is the outer simplex there.
+simplices of `∂C` (Proposition 1 too, see `isunique`), whose replacement stamps the simplex of `C` next to them.
 """
 function isrejected(ws::Workspace, a::Adaptation, n, v, w)
     j = searchsortedfirst(view(ws.rejected, 1:n), (v, w, 0))
@@ -326,23 +324,12 @@ end
 """
     isunique(ws, a, p) -> Bool
 
-Proposition 1 (Caplan p. 49): no simplex of the star is already in the remainder `R` of the ball of `p` outside `C`.
-`R` is empty unless `p` is an existing vertex on `∂C` or outside `C`.
+Proposition 1 (Caplan p. 49): no simplex of the star `B(p, ∂C)` is already in the remainder `R` of the ball of `p`
+outside `C`. In a valid state, the vertices of a facet lie in exactly two simplices (invariant 3), so a simplex with
+the vertices of the new simplex on the facet `f` of `∂C` is the outer simplex of `f`, and no two new simplices have
+the same vertices: the test is whether the outer simplex of a facet is that facet joined to `p`. Needs `cavity!`.
 """
-function isunique(ws::Workspace, a::Adaptation, p)
-    (p <= length(a.vcell) && a.vcell[p] > 0) || return true                         # p is a new vertex
-    onboundary = any(f -> containsp(a, f, p), ws.boundary)
-    onboundary || !ismarked(ws.incavity, a.vcell[p]) || return true                # p inside C: ball(p) ⊆ C
-    sets = empty!(ws.cellkeys)
-    for c in ws.star
-        push!(sets, Tuple(sort(c)))
-    end
-    for k in ball!(ws.ball, ws, a, p)
-        ismarked(ws.incavity, k) || push!(sets, Tuple(sort(a.cells[k])))
-    end
-    sort!(sets; alg = QuickSort)
-    return all(j -> sets[j] != sets[j+1], 1:length(sets)-1)
-end
+isunique(ws::Workspace, a::Adaptation, p) = !any(f -> a.cells[f.o][f.m] == p, ws.boundary)
 
 """
     connect!(ws, a, p) -> Bool

@@ -122,9 +122,8 @@ end
         cavity!(ws, a)
         @test star!(ws, a, p, a.x[p])                        # the simplex itself, re-inserted from its own vertex
         @test isunique(ws, a, p)
-        l = first(l for l in ball!(ws.ball, ws, a, p) if l != k)
-        push!(ws.star, a.cells[l])                           # a simplex that exists outside the cavity
-        @test !isunique(ws, a, p)
+        l = a.nbr[k][1]                                      # re-inserted from the vertex of a neighbor beyond the
+        @test !isunique(ws, a, a.cells[l][findfirst(==(k), a.nbr[l])])  # shared facet: that neighbor exists
         @test_throws ErrorException apply!(ws, a, p)         # no valid evaluation
         @test evaluate(ws, a, p, a.x[p], a.M[p]).valid
         apply!(ws, a, p)
