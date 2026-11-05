@@ -45,10 +45,10 @@ end
 # shortest and longest edge and worst simplex quality of the mesh
 function extremes(a::Adaptation{d,N,T}) where {d,N,T}
     ℓmin, ℓmax, qmin = T(Inf), zero(T), T(Inf)
-    for c in a.cells
+    for (k, c) in enumerate(a.cells)
         (isfree(c) || isghost(c)) && continue
         xs, Ms = a.x[c], a.M[c]
-        qmin = min(qmin, quality(xs, elementmetric(Ms, a.detM[c])...))
+        qmin = min(qmin, a.quality[k])
         for j in 2:N, i in 1:j-1
             ℓ = edgelength(Ms[i], Ms[j], xs[j] - xs[i])
             ℓmin, ℓmax = min(ℓmin, ℓ), max(ℓmax, ℓ)

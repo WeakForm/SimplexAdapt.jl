@@ -28,7 +28,7 @@ function smoothvertex!(ws::Workspace, a::Adaptation{d,N,T}, p; ω = T(0.2), qmin
     x̃ == xp && return false
     M̃, bk = interpolatemetric(a, x̃, p, p)
     # Caplan Alg. 3.1 tests visibility only; moves may then flatten simplices without bound
-    q0 = min(T(qmin), worstquality(a, (a.cells[k] for k in ws.cavity)))
+    q0 = min(T(qmin), worstquality(a, ws.cavity))
     cavity!(ws, a)
     evaluate(ws, a, p, x̃, M̃; qmin = q0).valid || return false
     relocate!(ws, a, p, x̃, M̃, bk)

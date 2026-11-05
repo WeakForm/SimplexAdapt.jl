@@ -23,6 +23,7 @@ struct Adaptation{d,N,T,L}
     cells::Vector{SVector{N,Int32}}
     nbr::Vector{SVector{N,Int32}}
     tag::Vector{Int32}
+    quality::Vector{T}               # quality of the real simplex in a slot (see `cellquality`), NaN for a ghost
     stamp::Vector{Int}               # time of the last change of a simplex slot (see "Data layout")
     clock::Base.RefValue{Int}        # number of mesh changes so far: the time of the last one
     freecells::Vector{Int32}
@@ -126,8 +127,12 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
 
     # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
     a = Adaptation{d,N,T,d * d}(collect(x), M, det.(M), copy(vcell), geo, vcell, fixed, cs, nbr, tag,
-                                zeros(Int, length(cs)), Ref(0), Int32[], Int32[], surfaces, geosets, collect(x), rc,
-                                bnbr, spdlog.(M), Dict{Int32,T}(), T[])
+                                fill(T(NaN), length(cs)), zeros(Int, length(cs)), Ref(0), Int32[], Int32[], surfaces,
+                                geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
+    for k in eachindex(rc)
+        a.quality[k] = cellquality(a, cs[k])
+    end
+
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)
     append!(a.surfmeasure, sm)
@@ -172,6 +177,9 @@ function classify(cells, nbr, tag, nv, surfaces; grow = false)
     end
     return unique!.(sets)
 end
+
+# quality of the real simplex c in the metric of its vertex of largest determinant (Caplan eqs. 2.14, 2.17)
+cellquality(a::Adaptation, c) = quality(a.x[c], elementmetric(a.M[c], a.detM[c])...)
 
 # measure of a k-simplex embedded in ℝ^d
 function simplexmeasure(xs::SVector{K,SVector{d,T}}) where {K,d,T}
@@ -218,7 +226,9 @@ function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
         allunique(c) || bad("simplex $k has repeated vertices $c")
         all(v -> v == 0 || (1 <= v <= nv && a.vcell[v] > 0), c) || bad("simplex $k refers to removed vertices: $c")
         count(iszero, c) <= 1 || bad("simplex $k has more than one ghost vertex: $c")
-        isghost(c) || volume(a.x[c]) > 0 || bad("simplex $k has non-positive volume $(volume(a.x[c]))")
+        isghost(c) && continue
+        volume(a.x[c]) > 0 || bad("simplex $k has non-positive volume $(volume(a.x[c]))")
+        isapprox(a.quality[k], cellquality(a, c); rtol) || bad("the cached quality of simplex $k is out of date")
     end
     # adjacency equals the one recomputed from scratch (covers symmetry, shared facets, closedness, uniqueness)
     nbr = try

@@ -18,11 +18,14 @@ function edgekind(a, (v, w))
     return :corner
 end
 
-# scale the metric field by s (edge lengths by √s): the vertex metrics with their determinants and the background
-# logarithms alike
+# scale the metric field by s (edge lengths by √s): the vertex metrics with their determinants, the background
+# logarithms and the cached qualities alike
 function scalemetric!(a, s)
     a.M .*= s
     a.detM .= det.(a.M)
+    for (k, c) in enumerate(a.cells)
+        isfree(c) || isghost(c) || (a.quality[k] = cellquality(a, c))
+    end
     map!(L -> L + log(s) * I, a.blogM, a.blogM)
     return a
 end

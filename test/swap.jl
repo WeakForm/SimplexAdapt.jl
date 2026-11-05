@@ -1,10 +1,10 @@
 # Tests of the edge swap (Caplan Alg. 3.3, Table 3.1) and the swap pass (Alg. 3.2).
 
 # worst quality of the shell of the edge (v, w), which is left in ws.cavity
-shellquality(ws, a, v, w) = worstquality(a, (a.cells[k] for k in shell!(ws.cavity, ws, a, v, w)))
+shellquality(ws, a, v, w) = worstquality(a, shell!(ws.cavity, ws, a, v, w))
 
 # worst quality of the simplices inserted by the last swap
-newquality(ws, a) = worstquality(a, (a.cells[k] for k in ws.slots))
+newquality(ws, a) = worstquality(a, ws.slots)
 
 # a constant metric with edge length h along all axes but one random axis, along which it is `ratio` times finer
 function rotatedmetric(d, h, ratio, seed)
@@ -164,7 +164,7 @@ function referenceswaps!(ws, a, qt, maxiter)
         n = 0
         for (_, v, w, k) in SimplexAdapt.badedges!(ws, a, qt)
             isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
-            q0 = worstquality(a, (a.cells[l] for l in ws.cavity))
+            q0 = worstquality(a, ws.cavity)
             q0 > qt || (n += swapedge!(ws, a, v, w, q0, ℓmin, ℓmax, ws.cavity[1]))
         end
         n == 0 && break

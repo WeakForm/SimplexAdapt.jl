@@ -1,14 +1,11 @@
 # Edge swaps (Caplan Table 3.1, Alg. 3.2 and 3.3, pp. 50, 54–55): the shell of an edge, re-inserted from one of its
 # vertices. Design: CONTRIBUTING.md, "Method", "Boundaries".
 
-# quality of the real simplex c in the metric of its vertex of largest determinant (Caplan eqs. 2.14, 2.17)
-cellquality(a::Adaptation, c) = quality(a.x[c], elementmetric(a.M[c], a.detM[c])...)
-
-# worst quality of the real simplices among cs, whose vertices are all in the mesh
-function worstquality(a::Adaptation{d,N,T}, cs) where {d,N,T}
+# worst quality of the real simplices among the slots ks
+function worstquality(a::Adaptation{d,N,T}, ks) where {d,N,T}
     q = T(Inf)
-    for c in cs
-        isghost(c) || (q = min(q, cellquality(a, c)))
+    for k in ks
+        isghost(a.cells[k]) || (q = min(q, a.quality[k]))
     end
     return q
 end
@@ -52,7 +49,7 @@ function badedges!(ws::Workspace{d,N}, a::Adaptation, qt) where {d,N}
     edges = empty!(ws.edges)
     for (k, c) in enumerate(a.cells)
         (isfree(c) || isghost(c)) && continue
-        q = cellquality(a, c)
+        q = a.quality[k]
         q > qt && continue
         for j in 2:N, i in 1:j-1
             push!(edges, (q, minmax(c[i], c[j])..., Int32(k)))
@@ -90,7 +87,7 @@ function swapedges!(ws::Workspace, a::Adaptation, qt; maxiter = typemax(Int), de
                 rejected!(ws, a, v, w)
                 continue
             end
-            q0 = worstquality(a, (a.cells[l] for l in ws.cavity))  # (Caplan Alg. 3.2, line 4)
+            q0 = worstquality(a, ws.cavity)                         # (Caplan Alg. 3.2, line 4)
             q0 > qt && continue                                     # (Caplan Alg. 3.2, line 5)
             if !swapedge!(ws, a, v, w, q0, ℓmin, ℓmax, ws.cavity[1])  # a fresh hint for the shell
                 rejected!(ws, a, v, w)

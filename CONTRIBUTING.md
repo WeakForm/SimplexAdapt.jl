@@ -47,11 +47,11 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   warm-up: they work in scratch buffers owned by the adaptation state (tested with `@allocated`). Public entry points
   are type-stable (tested with `@inferred`).
 - No BLAS or LAPACK: element linear algebra uses StaticArrays only.
-- Cached values (`detM`) are computed by the same function as their recomputation, so that caching does not change
-  results. A kernel inlined into several call sites must give the same result at each: StaticArrays' `dot` sums with
-  `@simd`, which lets the compiler reorder and fuse the sum differently per call site, so the edge length and quality
-  kernels use `quadratic`, which sums in a fixed order. The 3 × 3 determinant of StaticArrays still uses `dot`, so
-  `check` compares cached values with a relative tolerance.
+- Cached values (`detM`, `quality`) are computed by the same function as their recomputation, so that caching does not
+  change results. A kernel inlined into several call sites must give the same result at each: StaticArrays' `dot` sums
+  with `@simd`, which lets the compiler reorder and fuse the sum differently per call site, so the edge length and
+  quality kernels use `quadratic`, which sums in a fixed order. The 3 × 3 determinant of StaticArrays still uses `dot`,
+  so `check` compares cached values with a relative tolerance.
 - Single-threaded until the roadmap item "Parallel adaptation". Do not add locks or atomics before then.
 
 ## Acceptance gates
@@ -184,7 +184,8 @@ through free lists; output compacts and renumbers.
 - **Background:** the input coordinates, simplices and neighbors, and `logM`, the logarithms of the input metrics, so
   that interpolation is a weighted sum. Never modified.
 - **Simplices:** `cells::Vector{SVector{N,Int32}}`; `nbr::Vector{SVector{N,Int32}}`, the neighbor opposite each local
-  vertex; `tag::Vector{Int32}`, the cell tag for real simplices and the boundary facet tag for ghosts.
+  vertex; `tag::Vector{Int32}`, the cell tag for real simplices and the boundary facet tag for ghosts;
+  `quality::Vector{T}`, the quality of real simplices (Caplan eqs. 2.14, 2.17; NaN for ghosts), which every pass reads.
   `cells[k][1] == -1` marks a free slot.
 - **Stamps:** `stamp::Vector{Int}`, per simplex slot the time of its last change: filled, a neighbor replaced or a
   vertex moved; time is `clock`, the number of mesh changes (`apply!`, `relocate!`). A pass remembers the edges whose
@@ -210,7 +211,8 @@ through free lists; output compacts and renumbers.
 
 `check(a)` verifies all of them and is run after every operator in the tests (`debug = true`):
 
-1. Every live simplex has `N` distinct vertices; real simplices have positive Euclidean volume (relative tolerance).
+1. Every live simplex has `N` distinct vertices; real simplices have positive Euclidean volume (relative tolerance),
+   and `quality[k]` is the quality of real simplex `k` (up to round-off, see "Performance").
 2. Neighbor relations are symmetric, and neighbors share exactly the facet opposite the local vertex.
 3. Every facet is shared by exactly two simplices (the mesh with ghosts is closed); no two simplices have the same
    vertex set.

@@ -41,8 +41,8 @@ const BoundaryFacet = @NamedTuple{k::Int32, i::Int32, o::Int32, m::Int32}
 
 Scratch buffers and visited marks of the operators on `a` (one per worker; see CONTRIBUTING.md, "Data layout"). The
 cavity `C` is `cavity`, its boundary `∂C` is `boundary`; the star `B(p, ∂C)` evaluated last is `star` with `startag`,
-`starvol` (Euclidean volumes) and `starnbr`, whose entries are `r > 0` for the outer simplex of `boundary[r]` and
-`r < 0` for the new simplex `star[-r]`.
+`starvol` (Euclidean volumes), `starquality` (qualities, NaN for ghosts; complete after a valid `evaluate`) and
+`starnbr`, whose entries are `r > 0` for the outer simplex of `boundary[r]` and `r < 0` for the new simplex `star[-r]`.
 """
 struct Workspace{d,N,T}
     incavity::Marks                              # simplices of C
@@ -54,6 +54,7 @@ struct Workspace{d,N,T}
     star::Vector{SVector{N,Int32}}
     startag::Vector{Int32}
     starvol::Vector{T}
+    starquality::Vector{T}
     starnbr::Vector{SVector{N,Int32}}
     slots::Vector{Int32}                         # simplex slots of the star once applied
     facetkeys::Vector{Tuple{NTuple{d,Int32},Int32,Int32}}   # (vertex set, new simplex or 0, local facet or ∂C entry)
@@ -73,7 +74,7 @@ end
 
 function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
-                            T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
+                            T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
                             Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], Ref(false),
                             Ref(zero(Int32)), Ref(false), Ref(0))
@@ -106,11 +107,12 @@ end
 # Slots: the only places where simplices and vertices are created and freed
 
 # a slot for a new simplex (its contents are set by the caller)
-function newcell!(::Workspace{d,N}, a::Adaptation) where {d,N}
+function newcell!(::Workspace{d,N,T}, a::Adaptation) where {d,N,T}
     isempty(a.freecells) || return pop!(a.freecells)
     push!(a.cells, zero(SVector{N,Int32}))
     push!(a.nbr, zero(SVector{N,Int32}))
     push!(a.tag, zero(Int32))
+    push!(a.quality, T(NaN))
     push!(a.stamp, 0)
     return Int32(length(a.cells))
 end
@@ -453,10 +455,15 @@ function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp; qmin = T(-Inf)
     star!(ws, a, p, xp) || return invalid(false)
     q, volume, count = T(Inf), zero(T), 0
     δp = det(Mp)
+    empty!(ws.starquality)
     for (j, c) in enumerate(ws.star)
-        isghost(c) && continue
+        if isghost(c)
+            push!(ws.starquality, T(NaN))
+            continue
+        end
         M, δ = elementmetric(map(v -> v == p ? Mp : a.M[v], c), map(v -> v == p ? δp : a.detM[v], c))  # (eq. 2.14)
-        q = min(q, quality(map(v -> v == p ? xp : a.x[v], c), M, δ, ws.starvol[j]))
+        push!(ws.starquality, quality(map(v -> v == p ? xp : a.x[v], c), M, δ, ws.starvol[j]))
+        q = min(q, ws.starquality[j])
         q < qmin && return invalid(true)
         volume += sqrt(δ) * ws.starvol[j]
         count += 1
@@ -505,6 +512,7 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
         k = ws.slots[j]
         a.cells[k] = c
         a.tag[k] = ws.startag[j]
+        a.quality[k] = ws.starquality[j]
         a.stamp[k] = t
         a.nbr[k] = map(r -> r < 0 ? ws.slots[-r] : ws.boundary[r].o, ws.starnbr[j])
         for r in ws.starnbr[j]
@@ -523,13 +531,17 @@ end
     relocate!(ws, a, p, x, M, k)
 
 Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball re-inserted from
-`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1). The ball of `p` is stamped.
+`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1). The simplices of the ball of `p`
+get their new qualities and are stamped.
 """
 function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
     ws.applicable[] = 0
     a.x[p], a.M[p], a.detM[p], a.bcell[p] = x, M, det(M), k
     t = a.clock[] += 1
-    foreach(l -> a.stamp[l] = t, ball!(ws.ball, ws, a, p))
+    for l in ball!(ws.ball, ws, a, p)
+        isghost(a.cells[l]) || (a.quality[l] = cellquality(a, a.cells[l]))
+        a.stamp[l] = t
+    end
     return a
 end
