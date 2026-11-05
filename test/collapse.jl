@@ -126,12 +126,13 @@ end
     # a fine metric refines the Kuhn mesh with n = 2; the metric scaled by 1/4 (lengths halved) coarsens it again
     h0, H = d == 4 ? (0.15, 0.5) : (0.08, 1 / 3)
     layer(x) = (h = h0 + 0.6 * abs(x[1] - 0.45); Diagonal(SVector(ntuple(i -> i == 1 ? 1 / h^2 : 1 / H^2, d))))
-    @testset "collapseedges!, qmin = $qmin, ℓmax = $ℓmax" for qmin in (nothing, 0.0), ℓmax in (Inf, sqrt(2))
+    @testset "collapseedges!, qmin = $qmin, ℓmax = $ℓmax" for qmin in (Inf, 0.0), ℓmax in (Inf, sqrt(2))
         a, ws = kuhnstate(2, d, layer)
-        splitedges!(ws, a, sqrt(2); qmin = 0)
+        # without DOF control: with it, the splits of the coarse 4D mesh would be mostly rejected
+        splitedges!(ws, a, sqrt(2); qmin = 0, fdof = Inf)
         scalemetric!(a, 1 / 4)
         n0, ℓ0, q0 = ncells(a), maximum(edgelengths(a)), SimplexAdapt.extremes(a).qmin
-        n = collapseedges!(ws, a; qmin, ℓmax, debug = true)
+        n, _ = collapseedges!(ws, a; qmin, ℓmax, debug = true)
         @test n > 0
         @test ncells(a) < n0 / 2
         @test all(v -> a.vcell[v] > 0, findall(a.frozen))
@@ -140,8 +141,8 @@ end
         # lines 12, 18, 23, 25)
         for (v, w) in alledges(a)
             edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]) < sqrt(2) / 2 || continue
-            @test !collapseedge!(ws, a, v, w; qmin = something(qmin, q0), ℓmax)
-            @test !collapseedge!(ws, a, w, v; qmin = something(qmin, q0), ℓmax)
+            @test !collapseedge!(ws, a, v, w; qmin = min(qmin, q0), ℓmax)
+            @test !collapseedge!(ws, a, w, v; qmin = min(qmin, q0), ℓmax)
         end
         @test check(a)
         @test ws.inconsistent[] == 0
@@ -197,7 +198,7 @@ end
         p = nextvertex(ws, a)
         splitedge!(ws, a, v, w)
         @test @inferred(collapseedge!(ws, a, p, v)) === true
-        @test @inferred(collapseedges!(ws, a; debug = true)) isa Int
+        @test @inferred(collapseedges!(ws, a; debug = true)) isa Tuple{Int,Int}
         @test check(a)
         @test ws.inconsistent[] == 0
     end

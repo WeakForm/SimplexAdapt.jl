@@ -66,6 +66,8 @@ struct Workspace{d,N,T}
     edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (key, v, w, simplex containing (v, w)); key: a length or quality
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
     applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
+    swapout::Base.RefValue{Bool}                 # the last split or collapse was rejected by a test after which
+                                                 # Caplan swaps the edge out instead (see `swapout!`)
     inconsistent::Base.RefValue{Int}             # stars rejected by `connect!` (a bug if ever nonzero)
 end
 
@@ -73,20 +75,25 @@ function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], SVector{N,Int32}[], Int32[], NTuple{N,Int32}[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
-                            Int32[], Tuple{T,Int32,Int32,Int32}[], Ref(false), Ref(zero(Int32)), Ref(0))
+                            Int32[], Tuple{T,Int32,Int32,Int32}[], Ref(false), Ref(zero(Int32)), Ref(false), Ref(0))
 end
+
+# reject a split or collapse at a test after which Caplan swaps the edge out instead (Alg. 3.4, lines 12–15, 18–21;
+# Alg. 3.5, lines 22–26): the passes read `ws.swapout`, which the operators clear on entry
+swapout!(ws::Workspace) = (ws.swapout[] = true; false)
 
 """
     Insertion{T}
 
 Evaluation of the insertion of a star `B(p, ∂C)`. `valid`: every new real simplex is visible (Caplan eq. 3.4), no
 simplex is repeated (Proposition 1, p. 49) and the volume of every cell tag and the measure of every surface are
-conserved. `qmin`: worst quality of the new real simplices; `ℓmin`, `ℓmax`: extreme lengths of the edges at `p`;
-`volume`: metric volume (Caplan eq. 2.14) and `count`: number of the new real simplices. Only `valid` is set when it
-is false.
+conserved; `visible`: the first of these holds (it is tested first). `qmin`: worst quality of the new real simplices;
+`ℓmin`, `ℓmax`: extreme lengths of the edges at `p`; `volume`: metric volume (Caplan eq. 2.14) and `count`: number
+of the new real simplices. Only `valid` and `visible` are set when `valid` is false.
 """
 struct Insertion{T}
     valid::Bool
+    visible::Bool
     qmin::T
     ℓmin::T
     ℓmax::T
@@ -422,21 +429,21 @@ since it rejects most candidates of a pass. After a valid evaluation, `apply!(ws
 """
 function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp; qmin = T(-Inf)) where {d,N,T}
     ws.applicable[] = 0
-    invalid = Insertion(false, T(NaN), T(NaN), T(NaN), T(NaN), 0)
-    star!(ws, a, p, xp) || return invalid
+    invalid(visible) = Insertion(false, visible, T(NaN), T(NaN), T(NaN), T(NaN), 0)
+    star!(ws, a, p, xp) || return invalid(false)
     q, volume, count = T(Inf), zero(T), 0
     for (j, c) in enumerate(ws.star)
         isghost(c) && continue
         M = elementmetric(map(v -> v == p ? Mp : a.M[v], c))                    # (Caplan eq. 2.14)
         q = min(q, quality(map(v -> v == p ? xp : a.x[v], c), M))
-        q < qmin && return invalid
+        q < qmin && return invalid(true)
         volume += sqrt(det(M)) * ws.starvol[j]
         count += 1
     end
-    isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid
+    isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid(true)
     ℓmin, ℓmax = edgerange(ws, a, ws.star, p, xp, Mp)
     ws.applicable[] = p
-    return Insertion(true, q, ℓmin, ℓmax, volume, count)
+    return Insertion(true, true, q, ℓmin, ℓmax, volume, count)
 end
 
 # ---------------------------------------------------------------------------------------------------------------------

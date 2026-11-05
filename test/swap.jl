@@ -1,7 +1,5 @@
 # Tests of the edge swap (Caplan Alg. 3.3, Table 3.1) and the swap pass (Alg. 3.2).
 
-qualities(a) = [cellquality(a, c) for c in a.cells if !isfree(c) && !isghost(c)]
-
 # worst quality of the shell of the edge (v, w), which is left in ws.cavity
 shellquality(ws, a, v, w) = worstquality(a, (a.cells[k] for k in shell!(ws.cavity, ws, a, v, w)))
 

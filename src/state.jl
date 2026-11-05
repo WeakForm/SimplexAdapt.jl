@@ -65,39 +65,36 @@ end
     Adaptation(x, cells, metric; cell_tags, facets, facet_tags, frozen)
 
 Closed adaptation state of the mesh with vertex coordinates `x` (vector of `SVector{d}`), simplices `cells` (vector of
-`SVector{d+1,Int32}`, any orientation) and one symmetric positive definite `metric` per vertex. `facets` with
-`facet_tags` tag boundary facets (vertex order does not matter); untagged boundary facets get tag 0. `frozen` vertices
-are never moved or removed; corners (vertices on `d` or more surfaces) are frozen as well.
+`SVector{d+1}` or `(d + 1) × n` matrix of vertex indices, any orientation) and one symmetric positive definite
+`metric` per vertex (vector of `d × d` matrices; the identity if `nothing`). `facets` (as `cells`, with `d` vertices)
+with `facet_tags` tag boundary facets (vertex order does not matter); untagged boundary facets get tag 0, untagged
+cells tag 0. `frozen` vertices (a mask or vertex numbers) are never moved or removed; corners (vertices on `d` or more
+surfaces) are frozen as well. Invalid input raises an `ArgumentError` naming the problem.
 """
-function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVector{N,Int32}},
-                    metric::AbstractVector{<:SMatrix{d,d}}; cell_tags = zeros(Int32, length(cells)),
-                    facets = SVector{d,Int32}[], facet_tags = zeros(Int32, length(facets)),
-                    frozen = falses(length(x))) where {d,N,T}
-    N == d + 1 || throw(ArgumentError("simplices in ℝ^$d need $(d + 1) vertices, got $N"))
-    nv = length(x)
-    length(metric) == nv || throw(ArgumentError("one metric per vertex needed: $(length(metric)) for $nv vertices"))
-    length(cell_tags) == length(cells) || throw(ArgumentError("one tag per cell needed"))
-    length(facet_tags) == length(facets) || throw(ArgumentError("one tag per facet needed"))
-    M = map(metric) do m
-        m = SMatrix{d,d,T}(m)
-        m ≈ m' && all(>(0), symeigen((m + m') / 2)[1]) ||
-            throw(ArgumentError("metrics must be symmetric positive definite"))
-        (m + m') / 2
-    end
+function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = nothing, facets = nothing,
+                    facet_tags = nothing, frozen = nothing) where {d,T}
+    d >= 2 || throw(ArgumentError("meshes in ℝ^$d are not supported: the dimension must be at least 2"))
+    N, nv = d + 1, length(x)
+    simplices = cellvector(cells, Val(N), nv, "cells")
+    isempty(simplices) && throw(ArgumentError("the mesh has no cells"))
+    M = metricvector(metric, Val(d), T, nv)
+    bfacets = facets === nothing ? SVector{d,Int32}[] : cellvector(facets, Val(d), nv, "facets")
+    ctags = tagvector(cell_tags, length(simplices), "cell")
+    ftags = tagvector(facet_tags, length(bfacets), "facet")
+    fixed = frozenmask(frozen, nv)
 
     # orient the input simplices positively
-    rc = map(cells) do c
-        all(v -> 1 <= v <= nv, c) || throw(ArgumentError("cell $c refers to a vertex outside 1:$nv"))
+    rc = map(enumerate(simplices)) do (k, c)
         v = normvolume(x[c])
-        abs(v) > VISTOL || throw(ArgumentError("degenerate cell $c"))
+        abs(v) > VISTOL || throw(ArgumentError("cell $k with the vertices $(Tuple(c)) is degenerate"))
         v > 0 ? c : swapat(c, 1, 2)
     end
     bnbr = neighbors(rc)
 
     # close the mesh: one ghost per boundary facet, an odd permutation of the cell with the opposite vertex set to 0
-    ftag = sort!([(Tuple(sort(SVector{d,Int32}(f))), Int32(t)) for (f, t) in zip(facets, facet_tags)])
+    ftag = sort!([(Tuple(sort(f)), t) for (f, t) in zip(bfacets, ftags)])
     used = falses(length(ftag))
-    cs, tag = copy(rc), Int32.(collect(cell_tags))
+    cs, tag = copy(rc), ctags
     for (k, c) in enumerate(rc), i in 1:N
         iszero(bnbr[k][i]) || continue
         key = Tuple(facet(c, i))
@@ -122,10 +119,10 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVect
     sets = classify(cs, nbr, tag, nv, surfaces; grow = true)
     geosets = unique(vcat([Int32[]], sets))
     geo = Int32.(indexin(sets, geosets))
-    frozen = BitVector(frozen) .| (length.(sets) .>= d)
+    fixed .|= length.(sets) .>= d
 
     # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
-    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, frozen, cs, nbr, tag, Int32[], Int32[],
+    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, fixed, cs, nbr, tag, Int32[], Int32[],
                                 surfaces, geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)
