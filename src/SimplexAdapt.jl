@@ -14,5 +14,6 @@ include("cavity.jl")
 include("background.jl")
 include("split.jl")
 include("smooth.jl")
+include("collapse.jl")
 
 end

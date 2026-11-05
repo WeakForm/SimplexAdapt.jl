@@ -1,7 +1,8 @@
 using SimplexAdapt, StaticArrays, LinearAlgebra, Random, Test
 using SimplexAdapt: Adaptation, check, extract, symeigen, spdlog, spdexp, edgelength, volume, quality, elementmetric
 using SimplexAdapt: Workspace, ball!, shell!, cavity!, star!, isunique, evaluate, apply!, nextvertex, isfree, isghost,
-                    locate, interpolatemetric, splitedge!, splitedges!, smoothvertex!, smoothvertices!
+                    locate, interpolatemetric, splitedge!, splitedges!, smoothvertex!, smoothvertices!, connect!,
+                    conserves, edgesurfaces!, collapseedge!, collapseedges!
 
 include("meshes.jl")
 
@@ -103,4 +104,5 @@ end
     include("cavity.jl")
     include("background.jl")
     include("operators.jl")
+    include("collapse.jl")
 end
