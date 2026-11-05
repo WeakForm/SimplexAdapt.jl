@@ -29,59 +29,70 @@ its coordinates and metric (Caplan Table 3.1). Rejected if `v0` is frozen, if th
 must lie on every surface of `v0`, so `v1` must too; CONTRIBUTING.md, "Boundaries"), if the insertion is invalid (see
 `evaluate`) or a new simplex has a quality below `qmin` (Caplan Alg. 3.4, lines 12, 18, 23, 25), and if a new edge at
 `v1` is longer than `ℓmax`, which keeps collapses from creating edges that a split would undo. False as well if `v0`
-or `v1` has been removed or `(v0, v1)` is no edge.
+or `v1` has been removed or `(v0, v1)` is no edge. A collapse rejected by the hierarchy rule (a frozen `v0` included)
+or by visibility sets `ws.swapout` (Caplan Alg. 3.4, lines 12–15, 18–21).
 """
 function collapseedge!(ws::Workspace, a::Adaptation{d,N,T}, v0, v1; qmin = T(-Inf), ℓmax = T(Inf)) where {d,N,T}
-    (a.vcell[v0] == 0 || a.vcell[v1] == 0 || a.frozen[v0]) && return false
-    # the hierarchy rule (Caplan Alg. 3.4, line 12): set(v0) ⊆ set(v1), the cheap test first (it is implied by the
-    # second, but needs no ball), and every surface of v0 contains the edge (those containing it are surfaces of v0)
+    ws.swapout[] = false
+    (a.vcell[v0] == 0 || a.vcell[v1] == 0) && return false
+    # the hierarchy rule (Caplan Alg. 3.4, line 12): v0 is no geometry Node (frozen), set(v0) ⊆ set(v1), the cheap
+    # tests first (the second is implied by the third, but needs no ball), and every surface of v0 contains the edge
+    # (those containing it are surfaces of v0)
     s0 = a.geosets[a.geo[v0]]
-    s0 ⊆ a.geosets[a.geo[v1]] || return false
+    !a.frozen[v0] && s0 ⊆ a.geosets[a.geo[v1]] || return swapout!(ws)
     ball!(ws.cavity, ws, a, v0)
     any(k -> v1 in a.cells[k], ws.cavity) || return false
-    isempty(s0) || edgesurfaces!(ws, a, v0, v1) == s0 || return false
+    isempty(s0) || edgesurfaces!(ws, a, v0, v1) == s0 || return swapout!(ws)
     ℓmax == Inf || newedgelength(ws, a, v0, v1) <= ℓmax || return false
     cavity!(ws, a)
-    evaluate(ws, a, v1, a.x[v1], a.M[v1]; qmin).valid || return false
+    s = evaluate(ws, a, v1, a.x[v1], a.M[v1]; qmin)
+    s.visible || return swapout!(ws)                         # (Caplan Alg. 3.4, line 18)
+    s.valid || return false
     apply!(ws, a, v1)                                        # frees v0, the only vertex inside C
     return true
 end
 
-# the edges shorter than ℓt in both directions, each with a simplex containing it, shortest first (Caplan Alg. 3.4,
-# lines 4–8)
+# the edges shorter than ℓt, each once with a simplex containing it, shortest first (Caplan Alg. 3.4, lines 4–8)
 function shortedges!(ws::Workspace, a::Adaptation, ℓt)
     edges = empty!(ws.edges)
     foreachedge(ws, a) do ℓ, v, w, k
-        ℓ < ℓt && push!(edges, (ℓ, v, w, k), (ℓ, w, v, k))
+        ℓ < ℓt && push!(edges, (ℓ, v, w, k))
     end
     return sort!(edges; alg = QuickSort)
 end
 
 """
-    collapseedges!(ws, a; qmin = nothing, ℓmax = Inf, debug = false) -> number of collapses
+    collapseedges!(ws, a; qmin = Inf, ℓmax = Inf, swapout = false, debug = false) -> (collapses, swaps)
 
-Collapse the edges shorter than `√2/2`, each in both directions, shortest first, until a pass accepts no collapse
-(Caplan Alg. 3.4). Collapses must not create simplices of a quality below `qmin`, by default the worst one of the mesh
-at the start, nor edges longer than `ℓmax` (see `collapseedge!`). With `debug`, the state is checked after every
-collapse.
+Collapse the edges shorter than `√2/2`, shortest first, each in both directions (the lower vertex number onto the
+higher one first), until a pass accepts no collapse (Caplan Alg. 3.4). Collapses must not create simplices of a
+quality below the worst one of the mesh at the start or `qmin`, whichever is lower, nor edges longer than `ℓmax` (see
+`collapseedge!`). With `swapout`, an edge whose collapses are both rejected, one of them by the hierarchy rule or by
+visibility, is swapped instead (see `swapedge!`), with the worst quality and the edge length range of the mesh at the
+start as bounds. With `debug`, the state is checked after every collapse and swap.
 """
-function collapseedges!(ws::Workspace, a::Adaptation{d,N,T}; qmin = nothing, ℓmax = T(Inf),
+function collapseedges!(ws::Workspace, a::Adaptation{d,N,T}; qmin = T(Inf), ℓmax = T(Inf), swapout = false,
                         debug = false) where {d,N,T}
-    qlimit = qmin === nothing ? extremes(a).qmin : T(qmin)            # (Caplan Alg. 3.4, line 1)
-    total = 0
+    e = extremes(a)
+    qlimit = min(e.qmin, T(qmin))                                    # (Caplan Alg. 3.4, line 1)
+    collapses, swaps = 0, 0
     while true
         n = 0
-        # a collapse removes v0 with its edges and keeps all other edges with their lengths: an entry is stale only if
-        # one of its vertices is gone (the new edges at v1 wait for the next pass)
-        for (_, v0, v1, _) in shortedges!(ws, a, sqrt(T(2)) / 2)
-            if collapseedge!(ws, a, v0, v1; qmin = qlimit, ℓmax)
+        # a collapse removes v0 with its edges, a swap the edge (v, w) only; all other edges keep their lengths: an
+        # entry is stale only if its edge is gone (the new edges wait for the next pass)
+        for (_, v, w, k) in shortedges!(ws, a, sqrt(T(2)) / 2)
+            collapsed = collapseedge!(ws, a, v, w; qmin = qlimit, ℓmax)
+            swappable = ws.swapout[]
+            if collapsed || collapseedge!(ws, a, w, v; qmin = qlimit, ℓmax)
                 n += 1
-                debug && check(a)
+            elseif swapout && (swappable || ws.swapout[]) && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
+                swaps += 1                                           # (Caplan Alg. 3.4, lines 13–15, 19–21)
+            else
+                continue
             end
-            # TODO(swapout): a collapse rejected by the hierarchy rule or by visibility falls back to edge swaps here
-            # (Caplan Alg. 3.4, lines 13–15, 19–21)
+            debug && check(a)
         end
-        total += n
-        n == 0 && return total
+        collapses += n
+        n == 0 && return (collapses, swaps)
     end
 end

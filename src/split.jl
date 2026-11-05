@@ -15,18 +15,24 @@ end
     splitedge!(ws, a, v, w, k = 0; ℓmin = 0, qmin = -Inf, fdof = Inf) -> Bool
 
 Split the edge `(v, w)` at its midpoint (`k`: a simplex that may contain the edge, a hint for the shell). Accepted if
-the insertion is valid (see `evaluate`), no new edge is shorter than `ℓmin`, no new simplex has a quality below
-`qmin` and the number of new simplices is at most `fdof` times their metric volume in unit simplices (Caplan Alg. 3.5,
-lines 22, 27, 29). The new vertex lies on the surfaces containing the edge and gets the background metric.
+the insertion is valid (see `evaluate`), no new edge is shorter than `ℓmin` (unless the edge lies on `d - 1` or more
+surfaces, a geometry Edge), no new simplex has a quality below `qmin` and the number of new simplices is at most
+`fdof` times their metric volume in unit simplices (Caplan Alg. 3.5, lines 22, 27, 29). The new vertex lies on the
+surfaces containing the edge and gets the background metric. A split rejected for a short edge sets `ws.swapout`
+(Caplan Alg. 3.5, lines 22–26).
 """
 function splitedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, k = 0; ℓmin = zero(T), qmin = T(-Inf),
                     fdof = T(Inf)) where {d,N,T}
+    ws.swapout[] = false
     isempty(shell!(ws.cavity, ws, a, v, w, k)) && return false
     xp = (a.x[v] + a.x[w]) / 2
     Mp, bk = interpolatemetric(a, xp, v, w)
     p = nextvertex(ws, a)
-    # the cheap test first, as in Caplan Alg. 3.5 (line 22): the new edges join p to the vertices of the shell
-    first(edgerange(ws, a, (a.cells[l] for l in ws.cavity), p, xp, Mp)) >= ℓmin || return false
+    # the cheap test first, as in Caplan Alg. 3.5 (line 22): the new edges join p to the vertices of the shell. It is
+    # relaxed on geometry Edges (Caplan p. 57), edges on d - 1 or more surfaces, which no swap can remove
+    if first(edgerange(ws, a, (a.cells[l] for l in ws.cavity), p, xp, Mp)) < ℓmin
+        length(edgesurfaces!(ws, a, v, w)) >= d - 1 || return swapout!(ws)
+    end
     cavity!(ws, a)
     s = evaluate(ws, a, p, xp, Mp; qmin)
     s.valid && fdof * s.volume / unitvolume(d) >= s.count || return false
@@ -61,32 +67,39 @@ function longedges!(ws::Workspace, a::Adaptation, ℓt)
 end
 
 """
-    splitedges!(ws, a, ℓt; fdof = (d == 4 ? √2 : Inf), qmin = nothing, debug = false) -> number of splits
+    splitedges!(ws, a, ℓt; fdof = (d == 4 ? √2 : Inf), qmin = Inf, swapout = false, debug = false)
+        -> (splits, swaps)
 
 Split the edges longer than `ℓt`, longest first, until a pass accepts no split (Caplan Alg. 3.5). Splits must not
 create edges shorter than the shortest edge of the mesh, clamped to `[1/2, √2/2]`, nor simplices of a quality below
-`qmin`, by default the worst one of the mesh (both taken at the start), and are limited by the DOF control factor
-`fdof` (Caplan p. 53–54). With `debug`, the state is checked after every split.
+the worst one of the mesh or `qmin`, whichever is lower (both taken at the start), and are limited by the DOF control
+factor `fdof` (Caplan p. 53–54). With `swapout`, an edge whose split is rejected for a short edge is swapped instead
+(see `swapedge!`), with the worst quality and the edge length range of the mesh at the start as bounds. With `debug`,
+the state is checked after every split and swap.
 """
-function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sqrt(T(2)) : T(Inf), qmin = nothing,
-                     debug = false) where {d,N,T}
+function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sqrt(T(2)) : T(Inf), qmin = T(Inf),
+                     swapout = false, debug = false) where {d,N,T}
     e = extremes(a)
-    ℓmin, qworst = e.ℓmin, e.qmin
-    qlimit = qmin === nothing ? qworst : T(qmin)
+    qlimit = min(e.qmin, T(qmin))                                    # (Caplan Alg. 3.5, line 4)
     # Caplan Alg. 3.5 (lines 1–3) only clamps from below; the upper bound, the lower end of the quasi-unit range (Caplan
     # eq. 2.16), lets a mesh without short edges be refined: otherwise no edge shorter than 2ℓmin could be split
-    ℓmin = clamp(ℓmin, T(1 / 2), sqrt(T(2)) / 2)
-    total = 0
+    ℓmin = clamp(e.ℓmin, T(1 / 2), sqrt(T(2)) / 2)
+    splits, swaps = 0, 0
     while true
         n = 0
+        # a split or swap of (v, w) removes that edge and keeps all other edges: the other entries stay valid (the new
+        # edges wait for the next pass)
         for (_, v, w, k) in longedges!(ws, a, ℓt)
             if splitedge!(ws, a, v, w, k; ℓmin, qmin = qlimit, fdof)
                 n += 1
-                debug && check(a)
+            elseif swapout && ws.swapout[] && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
+                swaps += 1                                           # (Caplan Alg. 3.5, lines 23–25)
+            else
+                continue
             end
-            # TODO(swapout): a rejected split falls back to edge swaps here (Caplan Alg. 3.5, lines 23–26)
+            debug && check(a)
         end
-        total += n
-        n == 0 && return total
+        splits += n
+        n == 0 && return (splits, swaps)
     end
 end

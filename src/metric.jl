@@ -45,6 +45,9 @@ function spdmap(f::F, A::SMatrix) where {F}
     return (B + B') / 2
 end
 
+# symmetric up to round-off and positive definite
+isspd(M::SMatrix) = M ≈ M' && all(>(0), first(symeigen((M + M') / 2)))
+
 """
     spdlog(M), spdexp(L)
 

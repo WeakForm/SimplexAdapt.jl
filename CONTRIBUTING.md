@@ -88,24 +88,55 @@ comment as `(Caplan eq. 2.17)`.
   every simplex has `d + 1` neighbors and boundary cavities need no special case. Ghosts are removed on output.
 - **Schedule:** Alg. 3.6 (p. 58) with collapses (Alg. 3.4) of edges shorter than `√2/2`, splits (Alg. 3.5) of edges
   longer than `ℓ₀ = 2` and then `√2`, swaps (Alg. 3.2, 3.3) targeting qualities below 0.4 and 0.8, smoothing
-  (Alg. 3.1, eq. 3.10). Splits and collapses fall back to swaps when rejected (`swapout`). In 4D, splits are
-  restricted by the DOF control factor `f_dof = √2` (p. 53–54). Swaps must not lower the worst quality nor widen the
-  current edge length range of the mesh.
+  (Alg. 3.1, eq. 3.10). Splits and collapses fall back to swaps when rejected (`swapout`: splits for a short edge,
+  Alg. 3.5 line 22, which is relaxed on geometry Edges, p. 57; collapses by the hierarchy rule or visibility, Alg. 3.4
+  lines 12, 18). In 4D, splits are restricted by the DOF control factor `f_dof = √2` (p. 53–54). Swaps must not lower
+  the worst quality nor widen the current edge length range of the mesh. Splits and collapses must not create
+  simplices of quality below the worst one of the mesh or 0.2, whichever is lower (see the deviations).
 - **Metric steps:** the operators assume the target metric is within about a factor 2 of the current mesh's implied
   metric (edge lengths in `[1/2, 2]`); larger steps are limited (Alg. 3.7, p. 60, `href = 2`) and reached over several
-  adaptations.
+  adaptations. The implied metric of a simplex is the one under which its edges have unit length (eq. 2.19).
 
 **Deviations from the thesis** (each with its reason; keep this list complete):
 
 - Splits reject new edges shorter than the shortest edge of the mesh clamped to `[1/2, √2/2]`. Alg. 3.5 (lines 1–3)
   clamps from below only; taken literally, a mesh without short edges could never be refined, since no edge shorter
   than twice the shortest one could be split. The upper bound is the lower end of the quasi-unit range (eq. 2.16).
-- The quality floor of splits and collapses (Alg. 3.5, line 27; Alg. 3.4, line 23; the worst quality of the mesh) can
-  be overridden: without swaps it blocks almost all refinement and coarsening of quality-uniform meshes. The schedule
-  decides; the default is the thesis rule. `evaluate` tests it right after visibility, before Proposition 1 (cheaper
-  rejections, same outcome).
+- The quality floor of splits and collapses (Alg. 3.5, line 27; Alg. 3.4, line 23) is the worst quality of the mesh
+  at the start of the pass or 0.2, whichever is lower (`qsplit`, `qcollapse`; `Inf` gives the thesis rule). The thesis
+  rule blocks the refinement of meshes of uniform quality: from Kuhn meshes, the anisotropic test cases in 2D
+  and 3D and the 4D Linear case end at the initial mesh. Measured (2026-11-05; limiting loop of 8 adaptations, one
+  adaptation for the uniform cases; cells relative to the complexity, quasi-unit edges, worst quality) with fixed
+  floors 0, 0.1, 0.2, 0.3: 0.2 is within the scatter of 0 and 0.1 in conformity and count and has the best worst
+  quality in most cases (3D Linear: 98.9 % and 0.22 against 98.7 % and 0.11 for 0); 0.3 fails some cases (2D
+  coarsening ends at 0.33 times the complexity, 3D Linear at 96.5 %). Taking the minimum with the worst quality keeps
+  the thesis rule where the mesh is already worse: a fixed 0.2 rejects the splits of long edges at the corners of the
+  4D Tesseract Linear case (after 10 adaptations: longest edge 7.4 and worst quality 0.03 with the fixed floor, 4.3
+  and 0.07 with the minimum, the same conformity), and the other results change little (3D Linear: worst quality 0.37
+  instead of 0.22). Separate floors for splits and collapses (0 and 0.2) gave no consistent gain. `evaluate` tests the
+  floor right after visibility, before Proposition 1 (cheaper rejections, same outcome).
 - Collapses optionally reject new edges longer than `ℓmax` (not in Alg. 3.4; default off), so that they do not create
   edges a split would undo. With `ℓmax = √2` no edge ends longer than √2 after coarsening, but more short ones remain.
+  Measured in the schedule: `ℓmax = 2` changes little, `ℓmax = √2` raises the number of simplices (4D: 1.26 to 1.42
+  times the complexity for Linear, 1.13 to 2.31 for uniform coarsening) for at most 3.3 points more quasi-unit edges.
+- Swapout (Alg. 3.4 lines 13–15, 19–21; Alg. 3.5 lines 23–25): the swap bounds are the worst quality (the thesis's
+  `q₀`) and the edge length range of the mesh at the start of the pass, not recomputed per swap. A short edge is
+  swapped out only after its collapses in both directions are rejected (Alg. 3.4 lists both directions and swaps after
+  the first rejection, which can remove an edge whose reverse collapse is accepted). A frozen vertex counts as a
+  geometry Node for the hierarchy rule. The edge lists are not updated after a swap (Alg. 3.4 line 15, 3.5 line 25):
+  a swap removes only its edge, so the other entries stay valid, and the new edges wait for the next iteration.
+  Geometry edges are not moved to the front of the split list (p. 53): that serves curved geometry only.
+- Smoothing rejects a move that gives a simplex of the ball a quality below both 0.4 and the worst quality of the
+  ball before the move; Alg. 3.1 tests visibility only, and moves then flatten simplices without bound (3D Linear:
+  worst quality 0.000, 96.4 % quasi-unit edges; with the test 0.107 and 98.7 %; 4D Linear: 0.027 and 94.0 % against
+  0.292 and 94.5 %). Rejecting any move that lowers the worst quality of the ball removes slivers as well but loses
+  mean quality in 4D (0.787 to 0.765).
+- The vertex implied metric (`implied_metric`) is the log-Euclidean mean (eq. 2.15) of the element implied metrics
+  (eq. 2.19) of the ball, weighted by volume, instead of the minimizer of eq. 2.23 (an optimization over the whole
+  mesh, with the edge length penalty eq. 2.22).
+- `limit_metric` bounds the eigenvalues of the step matrix `s = log(Mᵢ^-½ Mₜ Mᵢ^-½)` by `2 log href`, not its entries
+  (eq. 2.45): the limit is then independent of the coordinate axes and bounds the length change of every edge by
+  `href`. Line 7 of Alg. 3.7 is taken as the inverse of line 5, `Mᵢ^½ exp(s) Mᵢ^½`.
 - Swaps must improve the worst quality of their cavity strictly (Alg. 3.3, line 15 also accepts equality): every swap
   then raises the sorted list of qualities of the mesh, so swap passes terminate. The edge length range a swap must
   not widen is taken once per pass iteration, not per swap (Alg. 3.3, lines 1–2): it only narrows during a pass. The
@@ -186,19 +217,24 @@ through free lists; output compacts and renumbers.
 - Feature detection by angle is not done: put every ridge between different tags. For space-time meshes of
   `Ω × [0, T]` the time faces and the lateral surface are different tags anyway.
 
-## Public API (planned)
+## Public API
 
-- `adapt(x, cells, metric; cell_tags, facets, facet_tags, project, frozen, kwargs...) -> (; x, cells, cell_tags,
-  facets, facet_tags, stats)`: one adaptation (Alg. 3.6). `x` and `metric` are vectors of `SVector{d}` /
-  symmetric `SMatrix{d,d}` per vertex (matrices are accepted and converted). `stats` holds the edge length and quality
-  histograms and timings.
-- `check(...)`: validity of an input or output mesh.
-- Metric utilities: `optimal_metric(H, vol, complexity; p)` (`L^p`-optimal metric from vertex Hessians), `scale_metric`
-  (to a target complexity), `implied_metric(x, cells)`, `limit_metric(M, Mimplied; href)` (Alg. 3.7), `intersect`,
-  `gradation`.
-- `extrude(x, cells, times; ...)`: `Ω × [t₀, t_n]` as time slabs, each prism split into `d + 1` simplices by the
-  staircase rule on global vertex numbers, which is conforming across neighbors.
-- Statistics: `edge_lengths`, `qualities` in the metric, for conformity reports (as in Caplan Fig. 3.14).
+- `adapt(x, cells, metric; cell_tags, facets, facet_tags, frozen, kwargs...) -> (; x, cells, cell_tags, facets,
+  facet_tags, metric, stats)`: one adaptation (Alg. 3.6). `x` is a vector of `SVector{d}` or a `d × n` matrix,
+  `cells` and `facets` vectors of `SVector`s or matrices of vertex numbers, `metric` one symmetric positive definite
+  `d × d` matrix (`SMatrix` or `Matrix`) per vertex, `frozen` a mask or vertex numbers. The output holds vectors of
+  `SVector`s, `Int32` vertex numbers and tags, the metric interpolated at the output vertices and `stats`
+  (`AdaptStats`: time, operations, swapouts and cells of every pass). `kwargs` are those of `adapt!`: `ℓ0`, `fdof`,
+  `swapout`, `qsplit`, `qcollapse`, `ℓmax`, `debug`. Type-stable for `SVector` input. Planned: `project` for curved
+  boundaries (roadmap item 7).
+- `check(x, cells; cell_tags, facets, facet_tags)`: validity of an input or output mesh.
+- Metric utilities: `implied_metric(x, cells)`, `limit_metric(M, Mimplied; href)` (Alg. 3.7). Planned:
+  `optimal_metric(H, vol, complexity; p)` (`L^p`-optimal metric from vertex Hessians), `scale_metric` (to a target
+  complexity), `intersect`, `gradation`.
+- Planned: `extrude(x, cells, times; ...)`: `Ω × [t₀, t_n]` as time slabs, each prism split into `d + 1` simplices by
+  the staircase rule on global vertex numbers, which is conforming across neighbors.
+- Statistics: `edgelengths`, `qualities` in a metric given per vertex, for conformity reports (as in Caplan Fig. 3.14,
+  Table 3.4).
 
 The MicroFE.jl extension (in MicroFE.jl, loaded when both packages are) adds `adapt(mesh::Mesh, metric) -> Mesh` with
 tags and names carried over, and solution transfer by P1 interpolation (`evaluate` at the new vertices).
@@ -221,15 +257,18 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
 1. **Core** (topology and checks): package skeleton, metric primitives (log/exp of SPD matrices, length, volume,
    quality, log-Euclidean mean), building the closed adaptation state from `x`, cells and boundary facets, `check`,
    extraction of the output, Kuhn test meshes. No operators yet.
-2. **Operators:** cavity kernel with Proposition 1, smoothing, collapse, split, edge swaps; the schedule of
-   Alg. 3.6; `adapt` on planar boundaries; tests in `d = 2, 3, 4`.
+2. **Operators** (done): cavity kernel with Proposition 1, smoothing, collapse, split, edge swaps; the schedule of
+   Alg. 3.6 with swapout; `adapt` on planar boundaries; tests in `d = 2, 3, 4`.
 3. **Performance:** allocation-free kernels, profiling, the throughput gate; edge lists without sorting where
    possible. Known costs (2026-11-05): passes re-evaluate rejected edges in every repeat (the √2 split pass on the 4D
    benchmark spends most of its time there; remember rejections until the shell changes); `longedges!` builds a ball
-   per vertex; surface lookups are linear searches in `a.surfaces`. Before threading: `edgegeo!` may append to the
-   shared `a.geosets`, and `locate` uses a deterministic walk that can cycle on non-Delaunay meshes (bounded by
-   `MAXWALK`; a stochastic walk terminates).
-4. **Metric utilities** and `extrude`.
+   per vertex; surface lookups are linear searches in `a.surfaces`. With the schedule (4D benchmark cycle of 1.19M
+   pentatopes, 364 s on one thread): swap passes take 82 % of the time (the 0.8 passes alone 71 %), retrying shells
+   that did not change since their last rejection; building stars with their visibility test (`normvolume`: ten
+   squared edge lengths and a determinant per new simplex) takes 22 %, the worst quality of the shell of every swap
+   candidate 13 %. Before threading: `edgegeo!` may append to the shared `a.geosets`, and `locate` uses a deterministic
+   walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
+4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. Later, by demand: curved boundaries through `project`, parallel adaptation (partitioned, interfaces frozen and
    shifted, after Loseille), moving space-time domains.
