@@ -56,6 +56,11 @@ Matrix logarithm of a symmetric positive definite matrix and exponential of a sy
 spdlog(M::SMatrix) = spdmap(log, M)
 spdexp(L::SMatrix) = spdmap(exp, L)
 
+# eᵗ M e, summed in a fixed order: StaticArrays' `dot` sums with `@simd`, which lets the compiler reorder and fuse the
+# sum differently wherever it is inlined, so that the same length or quality could differ in the last bit between call
+# sites (and a cached value from its recomputation)
+quadratic(M::SMatrix, e::SVector) = sum(e .* (M * e))
+
 """
     edgelength(Mp, Mq, e)
 
@@ -64,7 +69,7 @@ the length along the edge (Caplan eq. 2.12): the logarithmic mean of the end poi
 """
 function edgelength(Mp::SMatrix, Mq::SMatrix, e::SVector)
     # ordered, so that the length is the same to the last bit from either end point
-    l, L = minmax(sqrt(dot(e, Mp * e)), sqrt(dot(e, Mq * e)))
+    l, L = minmax(sqrt(quadratic(Mp, e)), sqrt(quadratic(Mq, e)))
     x = L / l - 1                                # r - 1 for r = L / l; ℓ = l (r - 1) / log r
     return x < 1e-4 ? l * (1 + x / 2 - x^2 / 12) : l * x / log1p(x)
 end
@@ -120,7 +125,7 @@ function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}, δ = det(M), v = 
     v = sqrt(δ) * v
     s = zero(T)
     for j in 2:N, i in 1:j-1
-        s += dot(xs[i] - xs[j], M * (xs[i] - xs[j]))
+        s += quadratic(M, xs[i] - xs[j])
     end
     return qualityscale(d) * copysign(abs(v)^(2 / d), v) / s
 end

@@ -48,9 +48,10 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   are type-stable (tested with `@inferred`).
 - No BLAS or LAPACK: element linear algebra uses StaticArrays only.
 - Cached values (`detM`) are computed by the same function as their recomputation, so that caching does not change
-  results. A kernel inlined into several call sites may still differ there in the last bit: StaticArrays' `dot` (also
-  in its 3 × 3 determinant) sums with `@simd`, which lets the compiler reorder and fuse the sum per call site. `check`
-  therefore compares cached values with a relative tolerance.
+  results. A kernel inlined into several call sites must give the same result at each: StaticArrays' `dot` sums with
+  `@simd`, which lets the compiler reorder and fuse the sum differently per call site, so the edge length and quality
+  kernels use `quadratic`, which sums in a fixed order. The 3 × 3 determinant of StaticArrays still uses `dot`, so
+  `check` compares cached values with a relative tolerance.
 - Single-threaded until the roadmap item "Parallel adaptation". Do not add locks or atomics before then.
 
 ## Acceptance gates
