@@ -86,7 +86,10 @@ Signed volume `v` of the simplex with vertices `xs` divided by the `d`-th power 
 measure of degeneracy (`unitvolume(d)` for the regular simplex).
 """
 function normvolume(xs::SVector{N,SVector{d,T}}, v = volume(xs)) where {N,d,T}
-    h2 = maximum(sum(abs2, xs[j] - xs[i]) for j in 2:N for i in 1:j-1)
+    h2 = zero(T)                                 # a loop: a nested generator is not unrolled, and slow
+    for j in 2:N, i in 1:j-1
+        h2 = max(h2, sum(abs2, xs[j] - xs[i]))
+    end
     return v / sqrt(h2)^d
 end
 
@@ -115,6 +118,9 @@ eq. 2.17): 1 for the regular simplex with unit edges, 0 for a degenerate one, ne
 """
 function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}, δ = det(M), v = volume(xs)) where {N,d,T}
     v = sqrt(δ) * v
-    s = sum(dot(xs[i] - xs[j], M * (xs[i] - xs[j])) for j in 2:N for i in 1:j-1)
+    s = zero(T)
+    for j in 2:N, i in 1:j-1
+        s += dot(xs[i] - xs[j], M * (xs[i] - xs[j]))
+    end
     return qualityscale(d) * copysign(abs(v)^(2 / d), v) / s
 end
