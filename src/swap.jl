@@ -81,12 +81,15 @@ Swap the edges whose shell has a simplex of quality at most `qt`, each with the 
 range of the mesh is taken at the start of every iteration and never widens, so a shell whose swap was rejected is not
 evaluated again until it changes (see `isrejected`). With `debug`, the state is checked after every swap.
 """
-function swapedges!(ws::Workspace, a::Adaptation, qt; maxiter = typemax(Int), debug = false)
+function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(Int), debug = false) where {d,N,T}
     total = 0
     empty!(ws.rejected)
+    ℓmin, ℓmax, extreme = T(Inf), zero(T), true
     for _ in 1:maxiter
-        (; ℓmin, ℓmax) = extremes(a)                                # (Caplan Alg. 3.3, lines 1–2), O(n)
-        n, old = 0, length(ws.rejected)
+        # (Caplan Alg. 3.3, lines 1–2), O(n): a swap removes only its edge and creates edges within the range, so the
+        # range changes only if a swap removed an edge of extreme length
+        extreme && ((; ℓmin, ℓmax) = extremes(a))
+        n, old, extreme = 0, length(ws.rejected), false
         for (_, v, w, k) in badedges!(ws, a, qt)
             # earlier swaps may have removed the edge (empty shell) or changed its shell
             isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
@@ -101,6 +104,8 @@ function swapedges!(ws::Workspace, a::Adaptation, qt; maxiter = typemax(Int), de
                 rejected!(ws, a, v, w)
                 continue
             end
+            ℓ = edgelength(a.M[v], a.M[w], a.x[w] - a.x[v])
+            extreme |= ℓ == ℓmin || ℓ == ℓmax
             n += 1
             debug && check(a)
         end
