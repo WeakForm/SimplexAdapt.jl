@@ -1,0 +1,280 @@
+# The adaptation state: the working mesh closed by ghost simplices, vertex metrics and classification, and the static
+# background mesh. Construction, validity check and extraction. Design: CONTRIBUTING.md, "Data layout", "Invariants",
+# "Boundaries".
+
+const FREE = Int32(-1)            # first vertex of a free simplex slot
+const BOUNDARY = typemin(Int32)   # first entry of the surface key of a boundary tag
+
+"""
+    Adaptation{d,N,T,L}
+
+Working state of one adaptation (internal; see CONTRIBUTING.md, "Data layout"). Surfaces are the geometric entities
+vertices can be classified on: `(BOUNDARY, t)` for boundary tag `t`, `(a, b)` with `a < b` for the interface between
+cell tags `a` and `b`. `geosets[geo[v]]` is the sorted set of surfaces vertex `v` lies on; `geosets[1]` is empty.
+"""
+struct Adaptation{d,N,T,L}
+    x::Vector{SVector{d,T}}
+    M::Vector{SMatrix{d,d,T,L}}
+    bcell::Vector{Int32}
+    geo::Vector{Int32}
+    vcell::Vector{Int32}
+    frozen::BitVector
+    cells::Vector{SVector{N,Int32}}
+    nbr::Vector{SVector{N,Int32}}
+    tag::Vector{Int32}
+    freecells::Vector{Int32}
+    freeverts::Vector{Int32}
+    surfaces::Vector{Tuple{Int32,Int32}}
+    geosets::Vector{Vector{Int32}}
+    bx::Vector{SVector{d,T}}
+    bcells::Vector{SVector{N,Int32}}
+    bnbr::Vector{SVector{N,Int32}}
+    blogM::Vector{SMatrix{d,d,T,L}}
+    cellmeasure::Dict{Int32,T}       # reference volume per cell tag
+    surfmeasure::Vector{T}           # reference measure per surface
+end
+
+isfree(c) = c[1] == FREE
+isghost(c) = any(iszero, c)
+facet(c, i) = sort(deleteat(c, i))
+
+# swap local positions i and j
+swapat(c, i, j) = setindex(setindex(c, c[j], i), c[i], j)
+
+# for every simplex and local vertex the simplex sharing the opposite facet, 0 if none
+function neighbors(cells::AbstractVector{SVector{N,Int32}}, live = trues(length(cells))) where {N}
+    fs = sort!([(Tuple(facet(c, i)), Int32(k), Int8(i)) for (k, c) in enumerate(cells) if live[k] for i in 1:N])
+    nbr = zeros(SVector{N,Int32}, length(cells))
+    j = 1
+    while j <= length(fs)
+        if j < length(fs) && fs[j+1][1] == fs[j][1]
+            j + 1 < length(fs) && fs[j+2][1] == fs[j][1] &&
+                throw(ArgumentError("non-conforming mesh: the facet $(fs[j][1]) is shared by more than two simplices"))
+            (_, k, i), (_, l, m) = fs[j], fs[j+1]
+            nbr[k] = setindex(nbr[k], l, i)
+            nbr[l] = setindex(nbr[l], k, m)
+            j += 2
+        else
+            j += 1
+        end
+    end
+    return nbr
+end
+
+"""
+    Adaptation(x, cells, metric; cell_tags, facets, facet_tags, frozen)
+
+Closed adaptation state of the mesh with vertex coordinates `x` (vector of `SVector{d}`), simplices `cells` (vector of
+`SVector{d+1,Int32}`, any orientation) and one symmetric positive definite `metric` per vertex. `facets` with
+`facet_tags` tag boundary facets (vertex order does not matter); untagged boundary facets get tag 0. `frozen` vertices
+are never moved or removed; corners (vertices on `d` or more surfaces) are frozen as well.
+"""
+function Adaptation(x::AbstractVector{SVector{d,T}}, cells::AbstractVector{SVector{N,Int32}},
+                    metric::AbstractVector{<:SMatrix{d,d}}; cell_tags = zeros(Int32, length(cells)),
+                    facets = SVector{d,Int32}[], facet_tags = zeros(Int32, length(facets)),
+                    frozen = falses(length(x))) where {d,N,T}
+    N == d + 1 || throw(ArgumentError("simplices in ℝ^$d need $(d + 1) vertices, got $N"))
+    nv = length(x)
+    length(metric) == nv || throw(ArgumentError("one metric per vertex needed: $(length(metric)) for $nv vertices"))
+    length(cell_tags) == length(cells) || throw(ArgumentError("one tag per cell needed"))
+    length(facet_tags) == length(facets) || throw(ArgumentError("one tag per facet needed"))
+    M = map(metric) do m
+        m = SMatrix{d,d,T}(m)
+        m ≈ m' && all(>(0), symeigen((m + m') / 2)[1]) || throw(ArgumentError("metrics must be symmetric positive definite"))
+        (m + m') / 2
+    end
+
+    # orient the input simplices positively
+    rc = map(cells) do c
+        all(v -> 1 <= v <= nv, c) || throw(ArgumentError("cell $c refers to a vertex outside 1:$nv"))
+        v = volume(x[c])
+        h = maximum(norm(x[c[i]] - x[c[j]]) for j in 2:N for i in 1:j-1)
+        abs(v) > 1e-12 * h^d || throw(ArgumentError("degenerate cell $c"))
+        v > 0 ? c : swapat(c, 1, 2)
+    end
+    bnbr = neighbors(rc)
+
+    # close the mesh: one ghost per boundary facet, an odd permutation of the cell with the opposite vertex set to 0
+    ftag = sort!([(Tuple(sort(SVector{d,Int32}(f))), Int32(t)) for (f, t) in zip(facets, facet_tags)])
+    used = falses(length(ftag))
+    cs, tag = copy(rc), Int32.(collect(cell_tags))
+    for (k, c) in enumerate(rc), i in 1:N
+        iszero(bnbr[k][i]) || continue
+        key = Tuple(facet(c, i))
+        r = searchsorted(ftag, (key,), by = first)
+        isempty(r) || (used[first(r)] = true)
+        a, b = i == 1 ? (2, 3) : i == 2 ? (1, 3) : (1, 2)
+        push!(cs, swapat(setindex(c, Int32(0), i), a, b))
+        push!(tag, isempty(r) ? Int32(0) : ftag[first(r)][2])
+    end
+    all(used) || throw(ArgumentError("tagged facet $(ftag[findfirst(!, used)][1]) is not a boundary facet " *
+                                     "(interior facet tags are not supported)"))
+    nbr = neighbors(cs)
+    any(n -> any(iszero, n), nbr) && throw(ArgumentError("the boundary is not a closed manifold"))
+
+    vcell = zeros(Int32, nv)
+    for (k, c) in enumerate(rc), v in c
+        vcell[v] = k
+    end
+    any(iszero, vcell) && throw(ArgumentError("vertices used by no cell: $(findall(iszero, vcell))"))
+
+    surfaces = Tuple{Int32,Int32}[]
+    sets = classify(cs, nbr, tag, nv, surfaces; grow = true)
+    geosets = unique(vcat([Int32[]], sets))
+    geo = Int32.(indexin(sets, geosets))
+    frozen = BitVector(frozen) .| (length.(sets) .>= d)
+
+    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, frozen, cs, nbr, tag, Int32[], Int32[], surfaces,
+                                geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
+    cm, sm = measures(a)
+    merge!(a.cellmeasure, cm)
+    append!(a.surfmeasure, sm)
+    return a
+end
+
+# key of the surface carried by the facet opposite local vertex i of simplex k, or nothing
+function surfacekey(cells, nbr, tag, k, i)
+    c, l = cells[k], nbr[k][i]
+    isghost(c) && return nothing                 # facets of ghosts are seen from the real side
+    isghost(cells[l]) && return (BOUNDARY, tag[l])
+    tag[k] == tag[l] && return nothing
+    return minmax(tag[k], tag[l])
+end
+
+# surfaces of every vertex from the boundary and interface facets incident to it; `surfaces` is the surface list
+# (extended when `grow`, else an unknown surface is an error)
+function classify(cells, nbr, tag, nv, surfaces; grow = false)
+    sets = [Int32[] for _ in 1:nv]
+    for (k, c) in enumerate(cells)
+        (isfree(c) || isghost(c)) && continue
+        for i in eachindex(c)
+            s = surfacekey(cells, nbr, tag, k, i)
+            s === nothing && continue
+            j = findfirst(==(s), surfaces)
+            if j === nothing
+                grow || error("invalid adaptation state: surface $s did not exist in the input")
+                push!(surfaces, s)
+                j = length(surfaces)
+            end
+            for v in deleteat(c, i)
+                insert!(sets[v], searchsortedfirst(sets[v], j), j)
+            end
+        end
+    end
+    return unique!.(sets)
+end
+
+# measure of a k-simplex embedded in ℝ^d
+function simplexmeasure(xs::SVector{K,SVector{d,T}}) where {K,d,T}
+    J = SMatrix{d,K - 1,T}(ntuple(n -> xs[(n - 1) ÷ d + 2][(n - 1) % d + 1] - xs[1][(n - 1) % d + 1], Val(d * (K - 1))))
+    return sqrt(max(det(J' * J), zero(T))) / factorial(K - 1)
+end
+
+# volume per cell tag and measure per surface
+function measures(a::Adaptation{d,N,T}) where {d,N,T}
+    cm = Dict{Int32,T}()
+    sm = zeros(T, length(a.surfaces))
+    for (k, c) in enumerate(a.cells)
+        (isfree(c) || isghost(c)) && continue
+        cm[a.tag[k]] = get(cm, a.tag[k], zero(T)) + volume(a.x[c])
+        for i in 1:N
+            s = surfacekey(a.cells, a.nbr, a.tag, k, i)
+            s === nothing && continue
+            l = a.nbr[k][i]
+            s[1] != BOUNDARY && l < k && continue        # interface facets once
+            sm[findfirst(==(s), a.surfaces)] += simplexmeasure(a.x[deleteat(c, i)])
+        end
+    end
+    return cm, sm
+end
+
+# sign of the permutation taking the vertex list a to b (same set)
+function parity(a::SVector{K}, b::SVector{K}) where {K}
+    p = map(v -> findfirst(==(v), b), a)
+    return iseven(count(p[i] > p[j] for j in 2:K for i in 1:j-1)) ? 1 : -1
+end
+
+"""
+    check(a::Adaptation; rtol = 1e-10)
+
+Verify the invariants of CONTRIBUTING.md ("Invariants"); throw an error naming the first violation, else return `true`.
+"""
+function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
+    bad(msg) = error("invalid adaptation state: " * msg)
+    nv = length(a.x)
+    live = .!isfree.(a.cells)
+    for (k, c) in enumerate(a.cells)
+        live[k] || continue
+        allunique(c) || bad("simplex $k has repeated vertices $c")
+        all(v -> v == 0 || (1 <= v <= nv && a.vcell[v] > 0), c) || bad("simplex $k refers to removed vertices: $c")
+        count(iszero, c) <= 1 || bad("simplex $k has more than one ghost vertex: $c")
+        isghost(c) || volume(a.x[c]) > 0 || bad("simplex $k has non-positive volume $(volume(a.x[c]))")
+    end
+    # adjacency equals the one recomputed from scratch (covers symmetry, shared facets, closedness, uniqueness)
+    nbr = try
+        neighbors(a.cells, live)
+    catch e
+        bad(sprint(showerror, e))
+    end
+    for k in findall(live)
+        nbr[k] == a.nbr[k] || bad("neighbors of simplex $k are $(a.nbr[k]), expected $(nbr[k])")
+        any(iszero, nbr[k]) && bad("simplex $k has a facet without neighbor (mesh not closed)")
+        for i in 1:N
+            l = nbr[k][i]
+            m = findfirst(==(k), nbr[l])
+            (-1)^(i + m) * parity(deleteat(a.cells[k], i), deleteat(a.cells[l], m)) == -1 ||
+                bad("simplices $k and $l are inconsistently oriented")
+        end
+        c = a.cells[k]
+        if isghost(c)
+            isghost(a.cells[nbr[k][findfirst(iszero, c)]]) && bad("ghost $k does not close a boundary facet")
+            (BOUNDARY, a.tag[k]) in a.surfaces || bad("ghost $k has tag $(a.tag[k]), which is no boundary tag")
+        end
+    end
+    for v in 1:nv
+        k = a.vcell[v]
+        k == 0 && continue
+        live[k] && !isghost(a.cells[k]) && v in a.cells[k] || bad("vcell of vertex $v is $k, a simplex not containing it")
+    end
+    cm, sm = measures(a)
+    for (t, m) in a.cellmeasure
+        isapprox(get(cm, t, zero(T)), m; rtol) || bad("volume of cell tag $t is $(get(cm, t, zero(T))), expected $m")
+    end
+    keys(cm) ⊆ keys(a.cellmeasure) || bad("new cell tags appeared")
+    for (j, m) in enumerate(a.surfmeasure)
+        isapprox(sm[j], m; rtol) || bad("measure of surface $(a.surfaces[j]) is $(sm[j]), expected $m")
+    end
+    sets = classify(a.cells, a.nbr, a.tag, nv, a.surfaces)
+    for v in 1:nv
+        a.vcell[v] == 0 || sets[v] == a.geosets[a.geo[v]] ||
+            bad("vertex $v is classified on $(a.geosets[a.geo[v]]), but lies on the surfaces $(sets[v])")
+    end
+    return true
+end
+
+"""
+    extract(a::Adaptation) -> (; x, cells, cell_tags, facets, facet_tags, metric)
+
+The current mesh with consecutive vertex numbers, without ghosts; boundary facets come from the ghosts.
+"""
+function extract(a::Adaptation{d,N,T}) where {d,N,T}
+    id = zeros(Int32, length(a.x))
+    n = 0
+    for v in eachindex(a.x)
+        a.vcell[v] > 0 && (id[v] = n += 1)
+    end
+    keep = id .> 0
+    cells, cell_tags = SVector{N,Int32}[], Int32[]
+    facets, facet_tags = SVector{d,Int32}[], Int32[]
+    for (k, c) in enumerate(a.cells)
+        isfree(c) && continue
+        if isghost(c)
+            push!(facets, map(v -> id[v], deleteat(c, findfirst(iszero, c))))
+            push!(facet_tags, a.tag[k])
+        else
+            push!(cells, map(v -> id[v], c))
+            push!(cell_tags, a.tag[k])
+        end
+    end
+    return (; x = a.x[keep], cells, cell_tags, facets, facet_tags, metric = a.M[keep])
+end

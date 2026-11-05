@@ -1,0 +1,100 @@
+# Metric geometry: eigen-decomposition, logarithm and exponential of SPD matrices; edge lengths, volumes and qualities
+# in a metric (Caplan Sect. 2.2–2.3, pp. 32–35). Design: CONTRIBUTING.md, "Method".
+
+# d × d static matrix with entries f(i, j)
+@inline smatrix(f, ::Val{d}, ::Type{T}) where {d,T} =
+    SMatrix{d,d,T}(ntuple(k -> f((k - 1) % d + 1, (k - 1) ÷ d + 1), Val(d * d)))
+
+"""
+    symeigen(A) -> (λ, Q)
+
+Eigenvalues `λ` and orthonormal eigenvectors (columns of `Q`) of a symmetric static matrix, `A ≈ Q * Diagonal(λ) * Q'`.
+Cyclic Jacobi rotations in pure Julia: no allocation, unlike the LAPACK fallback of StaticArrays above 3 × 3.
+"""
+function symeigen(A::SMatrix{d,d,T}) where {d,T}
+    Q = one(A)
+    tol = eps(T)^2 * sum(abs2, A)
+    for _ in 1:30
+        offdiagonal2(A) <= tol && break
+        for q in 2:d, p in 1:q-1
+            a = A[p, q]
+            iszero(a) && continue
+            θ = (A[q, q] - A[p, p]) / 2a
+            t = (θ < 0 ? -one(T) : one(T)) / (abs(θ) + hypot(θ, one(T)))
+            c = 1 / hypot(t, one(T))
+            s = t * c
+            J = smatrix((i, j) -> i == j ? (i == p || i == q ? c : one(T)) : i == p && j == q ? s : i == q && j == p ? -s : zero(T),
+                        Val(d), T)
+            A = J' * A * J
+            Q = Q * J
+        end
+    end
+    return diag(A), Q
+end
+
+# squared Frobenius norm of the strict upper triangle (a function barrier: a generator inside `symeigen` would capture
+# the reassigned `A` in a box)
+offdiagonal2(A::SMatrix{d,d,T}) where {d,T} = sum(abs2(A[i, j]) for j in 2:d for i in 1:j-1; init = zero(T))
+
+# f applied to the eigenvalues of the symmetric matrix A
+function spdmap(f, A::SMatrix)
+    λ, Q = symeigen(A)
+    B = Q * Diagonal(f.(λ)) * Q'
+    return (B + B') / 2
+end
+
+"""
+    spdlog(M), spdexp(L)
+
+Matrix logarithm of a symmetric positive definite matrix and exponential of a symmetric one (Caplan p. 33).
+"""
+spdlog(M::SMatrix) = spdmap(log, M)
+spdexp(L::SMatrix) = spdmap(exp, L)
+
+"""
+    edgelength(Mp, Mq, e)
+
+Length of the edge vector `e = q - p` under the metrics `Mp`, `Mq` of its end points, assuming a geometric variation of
+the length along the edge (Caplan eq. 2.12): the logarithmic mean of the end point lengths.
+"""
+function edgelength(Mp::SMatrix, Mq::SMatrix, e::SVector)
+    lp, lq = sqrt(dot(e, Mp * e)), sqrt(dot(e, Mq * e))
+    x = lp / lq - 1                              # r - 1; ℓ = ℓ_q (r - 1) / log r
+    return abs(x) < 1e-4 ? lq * (1 + x / 2 - x^2 / 12) : lq * x / log1p(x)
+end
+
+# columns x_i - x_1
+jacobian(xs::SVector{N,SVector{d,T}}) where {N,d,T} = smatrix((i, j) -> xs[j+1][i] - xs[1][i], Val(d), T)
+
+"""
+    volume(xs)
+
+Signed Euclidean volume of the simplex with vertices `xs` (positive for positive orientation).
+"""
+volume(xs::SVector{N,SVector{d,T}}) where {N,d,T} = det(jacobian(xs)) / factorial(d)
+
+# volume of the regular simplex with unit edges and the normalization β of the quality (Caplan eq. 2.17)
+unitvolume(d) = sqrt(d + 1) / (factorial(d) * 2^(d / 2))
+qualityscale(d) = d * (d + 1) / 2 / unitvolume(d)^(2 / d)
+
+"""
+    elementmetric(Ms)
+
+The metric used for a whole simplex: the vertex metric of largest determinant (Caplan eq. 2.14).
+"""
+function elementmetric(Ms::SVector{N,<:SMatrix}) where {N}
+    k = argmax(map(det, Ms))
+    return Ms[k]
+end
+
+"""
+    quality(xs, M)
+
+Quality of the simplex with vertices `xs` under the constant metric `M` (Caplan eq. 2.17): 1 for the regular simplex
+with unit edges, 0 for a degenerate one, negative for an inverted one.
+"""
+function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}) where {N,d,T}
+    v = sqrt(det(M)) * volume(xs)
+    s = sum(dot(xs[i] - xs[j], M * (xs[i] - xs[j])) for j in 2:N for i in 1:j-1)
+    return qualityscale(d) * copysign(abs(v)^(2 / d), v) / s
+end
