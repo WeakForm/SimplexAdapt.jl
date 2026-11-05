@@ -128,7 +128,8 @@ end
     layer(x) = (h = h0 + 0.6 * abs(x[1] - 0.45); Diagonal(SVector(ntuple(i -> i == 1 ? 1 / h^2 : 1 / H^2, d))))
     @testset "collapseedges!, qmin = $qmin, ℓmax = $ℓmax" for qmin in (Inf, 0.0), ℓmax in (Inf, sqrt(2))
         a, ws = kuhnstate(2, d, layer)
-        splitedges!(ws, a, sqrt(2); qmin = 0)
+        # without DOF control: with it, the splits of the coarse 4D mesh would be mostly rejected
+        splitedges!(ws, a, sqrt(2); qmin = 0, fdof = Inf)
         scalemetric!(a, 1 / 4)
         n0, ℓ0, q0 = ncells(a), maximum(edgelengths(a)), SimplexAdapt.extremes(a).qmin
         n, _ = collapseedges!(ws, a; qmin, ℓmax, debug = true)

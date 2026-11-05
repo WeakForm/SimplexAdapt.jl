@@ -99,9 +99,22 @@ comment as `(Caplan eq. 2.17)`.
 
 **Deviations from the thesis** (each with its reason; keep this list complete):
 
-- Splits reject new edges shorter than the shortest edge of the mesh clamped to `[1/2, √2/2]`. Alg. 3.5 (lines 1–3)
-  clamps from below only; taken literally, a mesh without short edges could never be refined, since no edge shorter
-  than twice the shortest one could be split. The upper bound is the lower end of the quasi-unit range (eq. 2.16).
+- Splits reject new edges shorter than `√2/2`, the collapse threshold (the lower end of the quasi-unit range,
+  eq. 2.16), and for edges longer than 2 those shorter than 1/2. Alg. 3.5 (lines 1–3) rejects those shorter than the
+  shortest edge of the mesh, at least 1/2. Taken literally, a mesh without short edges could never be refined (no edge
+  shorter than twice the shortest one could be split), and once the mesh has an edge below 1/2, splits create edges in
+  `[1/2, √2/2)` that the next collapse pass removes. The passes then cycle: on 4D Tesseract Linear 1 without DOF
+  control (Caplan Table 3.4; 10 limited adaptations from `kuhn(4, 4)`, measured 2026-11-05), each collapse pass left
+  about 4000 edges longer than √2, each √2 split pass about 6000 edges shorter than √2/2, and the mesh ended at 2.07
+  times the expected number of simplices, with 90.7 % quasi-unit edges, mean length 0.96, worst and mean quality 0.23
+  and 0.74, and 31 % of the simplices above 0.8. With the rule above: 1.25 times, 96.9 %, 1.06, 0.24, 0.82 and 62 %
+  (Caplan: 1.17 times, 97.3 %, 1.08, 0.16, 0.80 and 57 %), each adaptation 40 % faster; with DOF control 1.17 times,
+  95.3 %, worst quality 0.30, 61 % (before: 1.24 times, 94.7 %, 0.25, 56 %; Caplan 1.09 times, 96.5 %, 0.23, 56 %).
+  A bound of `√2/2` for all edges gave the same count but left edges up to 4.2 long and a worst quality of 0.06 with
+  DOF control: the bound 1/2 lets very long edges, which must be split anyway, be split. The thesis rule gave the same
+  result as the clamp of the shortest edge to `[1/2, √2/2]` used before (2.07 times); so did the thesis quality
+  floors, no smoothing guard, no swapout, collapses bounded by `ℓmax = 1.8`, and new vertices with the exact target
+  metric instead of the interpolated one (1.9 to 2.2 times).
 - The quality floor of splits and collapses (Alg. 3.5, line 27; Alg. 3.4, line 23) is the worst quality of the mesh
   at the start of the pass or 0.2, whichever is lower (`qsplit`, `qcollapse`; `Inf` gives the thesis rule). The thesis
   rule blocks the refinement of meshes of uniform quality: from Kuhn meshes, the anisotropic test cases in 2D

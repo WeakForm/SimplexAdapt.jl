@@ -71,25 +71,26 @@ end
         -> (splits, swaps)
 
 Split the edges longer than `ℓt`, longest first, until a pass accepts no split (Caplan Alg. 3.5). Splits must not
-create edges shorter than the shortest edge of the mesh, clamped to `[1/2, √2/2]`, nor simplices of a quality below
-the worst one of the mesh or `qmin`, whichever is lower (both taken at the start), and are limited by the DOF control
-factor `fdof` (Caplan p. 53–54). With `swapout`, an edge whose split is rejected for a short edge is swapped instead
-(see `swapedge!`), with the worst quality and the edge length range of the mesh at the start as bounds. With `debug`,
-the state is checked after every split and swap.
+create edges shorter than `√2/2` (`1/2` when splitting edges longer than 2; see `splitedge!` for geometry Edges), nor
+simplices of a quality below the worst one of the mesh or `qmin`, whichever is lower (taken at the start), and are
+limited by the DOF control factor `fdof` (Caplan p. 53–54). With `swapout`, an edge whose split is rejected for a
+short edge is swapped instead (see `swapedge!`), with the worst quality and the edge length range of the mesh at the
+start as bounds. With `debug`, the state is checked after every split and swap.
 """
 function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sqrt(T(2)) : T(Inf), qmin = T(Inf),
                      swapout = false, debug = false) where {d,N,T}
     e = extremes(a)
     qlimit = min(e.qmin, T(qmin))                                    # (Caplan Alg. 3.5, line 4)
-    # Caplan Alg. 3.5 (lines 1–3) only clamps from below; the upper bound, the lower end of the quasi-unit range (Caplan
-    # eq. 2.16), lets a mesh without short edges be refined: otherwise no edge shorter than 2ℓmin could be split
-    ℓmin = clamp(e.ℓmin, T(1 / 2), sqrt(T(2)) / 2)
     splits, swaps = 0, 0
     while true
         n = 0
         # a split or swap of (v, w) removes that edge and keeps all other edges: the other entries stay valid (the new
         # edges wait for the next pass)
-        for (_, v, w, k) in longedges!(ws, a, ℓt)
+        for (ℓ, v, w, k) in longedges!(ws, a, ℓt)
+            # Caplan Alg. 3.5 (lines 1–3) bounds the new edges by the shortest edge of the mesh, at least 1/2; here by
+            # the collapse threshold √2/2, so that splits create no edge the next collapse pass removes, and by 1/2 for
+            # edges longer than 2 (CONTRIBUTING.md, "Deviations from the thesis")
+            ℓmin = ℓ > 2 ? T(1 / 2) : sqrt(T(2)) / 2
             if splitedge!(ws, a, v, w, k; ℓmin, qmin = qlimit, fdof)
                 n += 1
             elseif swapout && ws.swapout[] && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)

@@ -12,17 +12,17 @@ ncells(a) = count(c -> !isfree(c) && !isghost(c), a.cells)
         a, ws = kuhnstate(2, d, metric)
         ℓt = sqrt(2)
         e = SimplexAdapt.extremes(a)
-        ℓ0, q0 = e.ℓmin, e.qmin
+        q0 = e.qmin
         n0 = ncells(a)
         n, _ = splitedges!(ws, a, ℓt; qmin, debug = true)
         @test ncells(a) > n0 || n == 0
         qmin == Inf || @test n > 0
         # every edge still longer than ℓt is one whose split is rejected (Caplan Alg. 3.5, lines 22, 27, 29)
-        ℓmin = clamp(ℓ0, 1 / 2, sqrt(2) / 2)
         fdof = d == 4 ? sqrt(2) : Inf
         for (v, w) in alledges(a)
-            edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]) > ℓt || continue
-            @test !splitedge!(ws, a, v, w; ℓmin, qmin = min(qmin, q0), fdof)
+            ℓ = edgelength(a.M[v], a.M[w], a.x[w] - a.x[v])
+            ℓ > ℓt || continue
+            @test !splitedge!(ws, a, v, w; ℓmin = ℓ > 2 ? 1 / 2 : sqrt(2) / 2, qmin = min(qmin, q0), fdof)
         end
         @test check(a)
         @test ws.inconsistent[] == 0
@@ -30,7 +30,8 @@ ncells(a) = count(c -> !isfree(c) && !isghost(c), a.cells)
 
     @testset "smoothvertices!" begin
         a, ws = kuhnstate(2, d, layer)
-        splitedges!(ws, a, sqrt(2); qmin = 0)
+        # without DOF control: with it, the splits of the coarse 4D mesh would be mostly rejected
+        splitedges!(ws, a, sqrt(2); qmin = 0, fdof = Inf)
         frozen = [(v, a.x[v]) for v in eachindex(a.x) if a.frozen[v]]
         moved = smoothvertices!(ws, a; debug = true)
         @test moved > 0
