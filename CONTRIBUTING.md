@@ -47,6 +47,10 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   warm-up: they work in scratch buffers owned by the adaptation state (tested with `@allocated`). Public entry points
   are type-stable (tested with `@inferred`).
 - No BLAS or LAPACK: element linear algebra uses StaticArrays only.
+- Cached values (`detM`) are computed by the same function as their recomputation, so that caching does not change
+  results. A kernel inlined into several call sites may still differ there in the last bit: StaticArrays' `dot` (also
+  in its 3 × 3 determinant) sums with `@simd`, which lets the compiler reorder and fuse the sum per call site. `check`
+  therefore compares cached values with a relative tolerance.
 - Single-threaded until the roadmap item "Parallel adaptation". Do not add locks or atomics before then.
 
 ## Acceptance gates
@@ -170,10 +174,11 @@ comment as `(Caplan eq. 2.17)`.
 `Adaptation{d,N,T}` (internal, `N = d + 1`) holds the working mesh. Removed items are tombstoned and their slots reused
 through free lists; output compacts and renumbers.
 
-- **Vertices:** `x::Vector{SVector{d,T}}`, `M::Vector{SMatrix{d,d,T}}` (the metric), `bcell::Vector{Int32}` (the
-  background simplex containing the vertex), `geo::Vector{Int32}` (geometric classification, see "Boundaries"),
-  `vcell::Vector{Int32}` (one incident real simplex, the entry point for ball searches), `frozen::BitVector` (vertices
-  no operator may move or remove). Vertex 0 is the virtual ghost vertex.
+- **Vertices:** `x::Vector{SVector{d,T}}`, `M::Vector{SMatrix{d,d,T}}` (the metric), `detM::Vector{T}` (its
+  determinant, which selects the element metric, Caplan eq. 2.14), `bcell::Vector{Int32}` (the background simplex
+  containing the vertex), `geo::Vector{Int32}` (geometric classification, see "Boundaries"), `vcell::Vector{Int32}`
+  (one incident real simplex, the entry point for ball searches), `frozen::BitVector` (vertices no operator may move
+  or remove). Vertex 0 is the virtual ghost vertex.
 - **Background:** the input coordinates, simplices and neighbors, and `logM`, the logarithms of the input metrics, so
   that interpolation is a weighted sum. Never modified.
 - **Simplices:** `cells::Vector{SVector{N,Int32}}`; `nbr::Vector{SVector{N,Int32}}`, the neighbor opposite each local
@@ -208,7 +213,8 @@ through free lists; output compacts and renumbers.
 3. Every facet is shared by exactly two simplices (the mesh with ghosts is closed); no two simplices have the same
    vertex set.
 4. Ghost facets are exactly the boundary facets, and a ghost's tag is a boundary tag.
-5. `vcell[v]` is a live real simplex containing `v` for every live vertex.
+5. `vcell[v]` is a live real simplex containing `v`, and `detM[v]` is `det(M[v])` (up to round-off, see "Performance"),
+   for every live vertex.
 6. The volume of each cell tag and the measure of each surface equal their initial values (exact for piecewise planar
    surfaces, up to round-off); no new cell tags or surfaces appear.
 7. Every vertex is classified on exactly the surfaces of its incident boundary and interface facets (see

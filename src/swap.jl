@@ -2,7 +2,7 @@
 # vertices. Design: CONTRIBUTING.md, "Method", "Boundaries".
 
 # quality of the real simplex c in the metric of its vertex of largest determinant (Caplan eqs. 2.14, 2.17)
-cellquality(a::Adaptation, c) = quality(a.x[c], elementmetric(a.M[c]))
+cellquality(a::Adaptation, c) = quality(a.x[c], elementmetric(a.M[c], a.detM[c])...)
 
 # worst quality of the real simplices among cs, whose vertices are all in the mesh
 function worstquality(a::Adaptation{d,N,T}, cs) where {d,N,T}

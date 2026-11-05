@@ -130,6 +130,7 @@ function newvertex!(::Workspace, a::Adaptation, x, M, bcell, geo, frozen)
     if isempty(a.freeverts)
         push!(a.x, x)
         push!(a.M, M)
+        push!(a.detM, det(M))
         push!(a.bcell, bcell)
         push!(a.geo, geo)
         push!(a.vcell, 0)
@@ -137,7 +138,7 @@ function newvertex!(::Workspace, a::Adaptation, x, M, bcell, geo, frozen)
         return Int32(length(a.x))
     end
     v = pop!(a.freeverts)
-    a.x[v], a.M[v], a.bcell[v], a.geo[v], a.vcell[v], a.frozen[v] = x, M, bcell, geo, 0, frozen
+    a.x[v], a.M[v], a.detM[v], a.bcell[v], a.geo[v], a.vcell[v], a.frozen[v] = x, M, det(M), bcell, geo, 0, frozen
     return v
 end
 
@@ -311,8 +312,8 @@ function star!(ws::Workspace{d,N,T}, a::Adaptation, p, xp) where {d,N,T}
         if !isghost(new)
             isghost(c) && return false
             xs = map(v -> v == p ? xp : a.x[v], new)
-            normvolume(xs) > VISTOL || return false
             vol = volume(xs)
+            normvolume(xs, vol) > VISTOL || return false
         end
         push!(ws.star, new)
         push!(ws.startag, a.tag[f.k])
@@ -464,12 +465,13 @@ function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp; qmin = T(-Inf)
     invalid(visible) = Insertion(false, visible, T(NaN), T(NaN), T(NaN), T(NaN), 0)
     star!(ws, a, p, xp) || return invalid(false)
     q, volume, count = T(Inf), zero(T), 0
+    δp = det(Mp)
     for (j, c) in enumerate(ws.star)
         isghost(c) && continue
-        M = elementmetric(map(v -> v == p ? Mp : a.M[v], c))                    # (Caplan eq. 2.14)
-        q = min(q, quality(map(v -> v == p ? xp : a.x[v], c), M))
+        M, δ = elementmetric(map(v -> v == p ? Mp : a.M[v], c), map(v -> v == p ? δp : a.detM[v], c))  # (eq. 2.14)
+        q = min(q, quality(map(v -> v == p ? xp : a.x[v], c), M, δ, ws.starvol[j]))
         q < qmin && return invalid(true)
-        volume += sqrt(det(M)) * ws.starvol[j]
+        volume += sqrt(δ) * ws.starvol[j]
         count += 1
     end
     isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid(true)
@@ -539,7 +541,7 @@ Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid 
 function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
     ws.applicable[] = 0
-    a.x[p], a.M[p], a.bcell[p] = x, M, k
+    a.x[p], a.M[p], a.detM[p], a.bcell[p] = x, M, det(M), k
     t = a.clock[] += 1
     foreach(l -> a.stamp[l] = t, ball!(ws.ball, ws, a, p))
     return a

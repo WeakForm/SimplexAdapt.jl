@@ -47,7 +47,7 @@ end
         @test abs(quality(ys, inv(F * F'))) ≈ 1
         @test quality(SVector{d + 1}([xs[2], xs[1], xs[3:end]...]), SMatrix{d,d}(1.0I)) ≈ -1
         Ms = SVector{3}(SMatrix{d,d}(1.0I), SMatrix{d,d}(4.0I), SMatrix{d,d}(2.0I))
-        @test elementmetric(Ms) == Ms[2]
+        @test elementmetric(Ms) == (Ms[2], 4.0^d)
         @test (@allocated quality(xs, A)) == 0
     end
 

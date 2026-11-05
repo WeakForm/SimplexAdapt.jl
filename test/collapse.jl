@@ -18,9 +18,11 @@ function edgekind(a, (v, w))
     return :corner
 end
 
-# scale the metric field by s (edge lengths by √s): the vertex metrics and the background logarithms alike
+# scale the metric field by s (edge lengths by √s): the vertex metrics with their determinants and the background
+# logarithms alike
 function scalemetric!(a, s)
     a.M .*= s
+    a.detM .= det.(a.M)
     map!(L -> L + log(s) * I, a.blogM, a.blogM)
     return a
 end

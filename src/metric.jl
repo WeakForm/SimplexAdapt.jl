@@ -80,14 +80,14 @@ Signed Euclidean volume of the simplex with vertices `xs` (positive for positive
 volume(xs::SVector{N,SVector{d,T}}) where {N,d,T} = det(jacobian(xs)) / factorial(d)
 
 """
-    normvolume(xs)
+    normvolume(xs, v = volume(xs))
 
-Signed volume of the simplex with vertices `xs` divided by the `d`-th power of its longest edge: a scale-invariant
+Signed volume `v` of the simplex with vertices `xs` divided by the `d`-th power of its longest edge: a scale-invariant
 measure of degeneracy (`unitvolume(d)` for the regular simplex).
 """
-function normvolume(xs::SVector{N,SVector{d,T}}) where {N,d,T}
+function normvolume(xs::SVector{N,SVector{d,T}}, v = volume(xs)) where {N,d,T}
     h2 = maximum(sum(abs2, xs[j] - xs[i]) for j in 2:N for i in 1:j-1)
-    return volume(xs) / sqrt(h2)^d
+    return v / sqrt(h2)^d
 end
 
 const VISTOL = 1e-12     # smallest `normvolume` of a valid simplex
@@ -97,23 +97,24 @@ unitvolume(d) = sqrt(d + 1) / (factorial(d) * 2^(d / 2))
 qualityscale(d) = d * (d + 1) / 2 / unitvolume(d)^(2 / d)
 
 """
-    elementmetric(Ms)
+    elementmetric(Ms, δs = det.(Ms)) -> (M, det(M))
 
-The metric used for a whole simplex: the vertex metric of largest determinant (Caplan eq. 2.14).
+The metric used for a whole simplex: the vertex metric of largest determinant (Caplan eq. 2.14), and its determinant;
+`δs` are the determinants of the vertex metrics `Ms`.
 """
-function elementmetric(Ms::SVector{N,<:SMatrix}) where {N}
-    k = argmax(map(det, Ms))
-    return Ms[k]
+function elementmetric(Ms::SVector{N,<:SMatrix}, δs = map(det, Ms)) where {N}
+    k = argmax(δs)
+    return Ms[k], δs[k]
 end
 
 """
-    quality(xs, M)
+    quality(xs, M, δ = det(M), v = volume(xs))
 
-Quality of the simplex with vertices `xs` under the constant metric `M` (Caplan eq. 2.17): 1 for the regular simplex
-with unit edges, 0 for a degenerate one, negative for an inverted one.
+Quality of the simplex with vertices `xs` and volume `v` under the constant metric `M` with determinant `δ` (Caplan
+eq. 2.17): 1 for the regular simplex with unit edges, 0 for a degenerate one, negative for an inverted one.
 """
-function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}) where {N,d,T}
-    v = sqrt(det(M)) * volume(xs)
+function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}, δ = det(M), v = volume(xs)) where {N,d,T}
+    v = sqrt(δ) * v
     s = sum(dot(xs[i] - xs[j], M * (xs[i] - xs[j])) for j in 2:N for i in 1:j-1)
     return qualityscale(d) * copysign(abs(v)^(2 / d), v) / s
 end

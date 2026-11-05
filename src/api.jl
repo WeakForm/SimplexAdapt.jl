@@ -169,4 +169,4 @@ function lengths(x, cells::Vector{SVector{N,Int32}}, M) where {N}
     return [edgelength(M[v], M[w], x[w] - x[v]) for (v, w) in edges]
 end
 
-cellqualities(x, cells, M) = [abs(quality(x[c], elementmetric(M[c]))) for c in cells]
+cellqualities(x, cells, M) = [abs(quality(x[c], elementmetric(M[c])...)) for c in cells]

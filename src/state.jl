@@ -15,6 +15,7 @@ cell tags `a` and `b`. `geosets[geo[v]]` is the sorted set of surfaces vertex `v
 struct Adaptation{d,N,T,L}
     x::Vector{SVector{d,T}}
     M::Vector{SMatrix{d,d,T,L}}
+    detM::Vector{T}                  # det(M[v]), for the element metric (Caplan eq. 2.14)
     bcell::Vector{Int32}
     geo::Vector{Int32}
     vcell::Vector{Int32}
@@ -124,9 +125,9 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
     fixed .|= length.(sets) .>= d
 
     # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
-    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, fixed, cs, nbr, tag, zeros(Int, length(cs)),
-                                Ref(0), Int32[], Int32[], surfaces, geosets, collect(x), rc, bnbr, spdlog.(M),
-                                Dict{Int32,T}(), T[])
+    a = Adaptation{d,N,T,d * d}(collect(x), M, det.(M), copy(vcell), geo, vcell, fixed, cs, nbr, tag,
+                                zeros(Int, length(cs)), Ref(0), Int32[], Int32[], surfaces, geosets, collect(x), rc,
+                                bnbr, spdlog.(M), Dict{Int32,T}(), T[])
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)
     append!(a.surfmeasure, sm)
@@ -243,6 +244,7 @@ function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
     for v in 1:nv
         k = a.vcell[v]
         k == 0 && continue
+        isapprox(a.detM[v], det(a.M[v]); rtol) || bad("the metric determinant of vertex $v is out of date")
         live[k] && !isghost(a.cells[k]) && v in a.cells[k] ||
             bad("vcell of vertex $v is $k, which is no live real simplex containing it")
     end

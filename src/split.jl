@@ -48,7 +48,7 @@ function extremes(a::Adaptation{d,N,T}) where {d,N,T}
     for c in a.cells
         (isfree(c) || isghost(c)) && continue
         xs, Ms = a.x[c], a.M[c]
-        qmin = min(qmin, quality(xs, elementmetric(Ms)))
+        qmin = min(qmin, quality(xs, elementmetric(Ms, a.detM[c])...))
         for j in 2:N, i in 1:j-1
             ℓ = edgelength(Ms[i], Ms[j], xs[j] - xs[i])
             ℓmin, ℓmax = min(ℓmin, ℓ), max(ℓmax, ℓ)
