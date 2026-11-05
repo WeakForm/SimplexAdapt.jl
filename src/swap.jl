@@ -73,23 +73,33 @@ end
 Swap the edges whose shell has a simplex of quality at most `qt`, each with the worst quality of its shell as `q0`
 (see `swapedge!`; Caplan Alg. 3.2), those of the worst simplices first, until an iteration swaps nothing or for
 `maxiter` iterations (Caplan p. 53: until no change for `qt = 0.4`, five iterations for `qt = 0.8`). The edge length
-range of the mesh is taken at the start of every iteration and never widens. With `debug`, the state is checked after
-every swap.
+range of the mesh is taken at the start of every iteration and never widens, so a shell whose swap was rejected is not
+evaluated again until it changes (see `isrejected`). With `debug`, the state is checked after every swap.
 """
 function swapedges!(ws::Workspace, a::Adaptation, qt; maxiter = typemax(Int), debug = false)
     total = 0
+    empty!(ws.rejected)
     for _ in 1:maxiter
         (; ℓmin, ℓmax) = extremes(a)                                # (Caplan Alg. 3.3, lines 1–2), O(n)
-        n = 0
+        n, old = 0, length(ws.rejected)
         for (_, v, w, k) in badedges!(ws, a, qt)
             # earlier swaps may have removed the edge (empty shell) or changed its shell
             isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
+            # a shell unchanged since its swap was rejected: q0 is the same and the length range only narrows
+            if isrejected(ws, a, old, v, w)
+                rejected!(ws, a, v, w)
+                continue
+            end
             q0 = worstquality(a, (a.cells[l] for l in ws.cavity))  # (Caplan Alg. 3.2, line 4)
             q0 > qt && continue                                     # (Caplan Alg. 3.2, line 5)
-            swapedge!(ws, a, v, w, q0, ℓmin, ℓmax, ws.cavity[1]) || continue  # a fresh hint for the shell
+            if !swapedge!(ws, a, v, w, q0, ℓmin, ℓmax, ws.cavity[1])  # a fresh hint for the shell
+                rejected!(ws, a, v, w)
+                continue
+            end
             n += 1
             debug && check(a)
         end
+        nextrejected!(ws, old)
         total += n
         n == 0 && break
     end

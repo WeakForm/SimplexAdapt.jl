@@ -179,6 +179,11 @@ through free lists; output compacts and renumbers.
 - **Simplices:** `cells::Vector{SVector{N,Int32}}`; `nbr::Vector{SVector{N,Int32}}`, the neighbor opposite each local
   vertex; `tag::Vector{Int32}`, the cell tag for real simplices and the boundary facet tag for ghosts.
   `cells[k][1] == -1` marks a free slot.
+- **Stamps:** `stamp::Vector{Int}`, per simplex slot the time of its last change: filled, a neighbor replaced or a
+  vertex moved; time is `clock`, the number of mesh changes (`apply!`, `relocate!`). A pass remembers the edges whose
+  operation it rejected, with the time (`Workspace.rejected`), and skips them while no simplex of their cavity has a
+  later stamp: the evaluation depends only on the simplices of the cavity, their vertices and the outer simplices of
+  its boundary, and the acceptance bounds of a pass never widen (see `isrejected`).
 - **Orientation:** the closed mesh is consistently oriented: two simplices sharing a facet induce opposite
   orientations on it. Real simplices have positive volume. A ghost on the facet opposite local vertex `i` of a real
   simplex `κ` is `κ` with `vᵢ` replaced by 0 and the two other vertices of lowest local index swapped (an odd
@@ -209,6 +214,8 @@ through free lists; output compacts and renumbers.
 7. Every vertex is classified on exactly the surfaces of its incident boundary and interface facets (see
    "Boundaries").
 8. Every simplex is consistently oriented with its neighbors (opposite induced orientations on the shared facet).
+9. No slot is stamped later than `clock`. Every change of a simplex sets its stamp to the time of the change; `check`
+   cannot verify this, so the stamps are set only in `newcell!`, `apply!` and `relocate!`.
 
 ## Boundaries
 

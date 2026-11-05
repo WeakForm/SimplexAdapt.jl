@@ -64,6 +64,7 @@ struct Workspace{d,N,T}
     surfscale::Vector{T}
     set::Vector{Int32}                           # surface set of a new vertex
     edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (key, v, w, simplex containing (v, w)); key: a length or quality
+    rejected::Vector{Tuple{Int32,Int32,Int}}     # (v, w, time) of the edges a pass rejected (see `isrejected`)
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
     applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
     swapout::Base.RefValue{Bool}                 # the last split or collapse was rejected by a test after which
@@ -75,7 +76,8 @@ function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], SVector{N,Int32}[], Int32[], NTuple{N,Int32}[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
-                            Int32[], Tuple{T,Int32,Int32,Int32}[], Ref(false), Ref(zero(Int32)), Ref(false), Ref(0))
+                            Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], Ref(false),
+                            Ref(zero(Int32)), Ref(false), Ref(0))
 end
 
 # reject a split or collapse at a test after which Caplan swaps the edge out instead (Alg. 3.4, lines 12–15, 18–21;
@@ -110,6 +112,7 @@ function newcell!(::Workspace{d,N}, a::Adaptation) where {d,N}
     push!(a.cells, zero(SVector{N,Int32}))
     push!(a.nbr, zero(SVector{N,Int32}))
     push!(a.tag, zero(Int32))
+    push!(a.stamp, 0)
     return Int32(length(a.cells))
 end
 
@@ -250,6 +253,35 @@ function cavity!(ws::Workspace{d,N}, a::Adaptation) where {d,N}
     end
     ws.uniform[] = uniform
     return ws.boundary
+end
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Rejections remembered by a pass
+
+"""
+    isrejected(ws, a, n, v, w) -> Bool
+
+Whether the operation on the edge `(v, w)` with the cavity `ws.cavity` was rejected (an entry `(v, w, t)` among the
+first `n` of `ws.rejected`, sorted) and no simplex of the cavity has changed since time `t` (its stamp, see
+CONTRIBUTING.md, "Data layout"). Then it would be rejected again, as long as the acceptance bounds have not widened:
+the evaluation depends only on the simplices of `C`, the coordinates and metrics of their vertices, and the outer
+simplices of `∂C`, whose replacement stamps the simplex of `C` next to them. That holds for Proposition 1 as well: in a
+valid state, a simplex with the vertices of a new simplex contains its facet of `∂C`, so it is the outer simplex there.
+"""
+function isrejected(ws::Workspace, a::Adaptation, n, v, w)
+    j = searchsortedfirst(view(ws.rejected, 1:n), (v, w, 0))
+    (j <= n && ws.rejected[j][1] == v && ws.rejected[j][2] == w) || return false
+    t = ws.rejected[j][3]
+    return all(k -> a.stamp[k] <= t, ws.cavity)
+end
+
+# record that the operation on the edge (v, w) is rejected now
+rejected!(ws::Workspace, a::Adaptation, v, w) = push!(ws.rejected, (Int32(v), Int32(w), a.clock[]))
+
+# keep the rejections recorded after the first n entries, sorted for `isrejected`
+function nextrejected!(ws::Workspace, n)
+    deleteat!(ws.rejected, 1:n)
+    return sort!(ws.rejected; alg = QuickSort)
 end
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -455,11 +487,12 @@ end
 Replace the cavity by the star evaluated last for `p` (CONTRIBUTING.md, "Orientation", "Tags through operators"): the
 simplices of `C` are freed, the new ones take their neighbors from `ws.starnbr`, `vcell` is updated and the vertices
 inside `C` (other than `p`) are freed. A new vertex `p` must have been created by `newvertex!` before. Coordinates and
-metric of `p` are left to the caller.
+metric of `p` are left to the caller. The new simplices and the outer simplices of `∂C` are stamped.
 """
 function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
     ws.applicable[] == p || error("apply! needs a valid evaluation of the insertion of vertex $p")
     ws.applicable[] = 0
+    t = a.clock[] += 1
     # vertices inside C: on no facet of ∂C
     reset!(ws.vmarks, length(a.x))
     for f in ws.boundary, v in deleteat(a.cells[f.k], f.i)
@@ -483,11 +516,13 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
         k = ws.slots[j]
         a.cells[k] = c
         a.tag[k] = ws.startag[j]
+        a.stamp[k] = t
         a.nbr[k] = map(r -> r < 0 ? ws.slots[-r] : ws.boundary[r].o, ws.starnbr[j])
         for r in ws.starnbr[j]
             r > 0 || continue
             f = ws.boundary[r]
             a.nbr[f.o] = setindex(a.nbr[f.o], k, f.m)
+            a.stamp[f.o] = t                                        # a neighbor replaced
         end
         isghost(c) || foreach(v -> a.vcell[v] = k, c)
     end
@@ -499,11 +534,13 @@ end
     relocate!(ws, a, p, x, M, k)
 
 Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball re-inserted from
-`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1).
+`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1). The ball of `p` is stamped.
 """
 function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
     ws.applicable[] = 0
     a.x[p], a.M[p], a.bcell[p] = x, M, k
+    t = a.clock[] += 1
+    foreach(l -> a.stamp[l] = t, ball!(ws.ball, ws, a, p))
     return a
 end

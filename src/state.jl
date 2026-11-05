@@ -22,6 +22,8 @@ struct Adaptation{d,N,T,L}
     cells::Vector{SVector{N,Int32}}
     nbr::Vector{SVector{N,Int32}}
     tag::Vector{Int32}
+    stamp::Vector{Int}               # time of the last change of a simplex slot (see "Data layout")
+    clock::Base.RefValue{Int}        # number of mesh changes so far: the time of the last one
     freecells::Vector{Int32}
     freeverts::Vector{Int32}
     surfaces::Vector{Tuple{Int32,Int32}}
@@ -122,8 +124,9 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
     fixed .|= length.(sets) .>= d
 
     # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
-    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, fixed, cs, nbr, tag, Int32[], Int32[],
-                                surfaces, geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
+    a = Adaptation{d,N,T,d * d}(collect(x), M, copy(vcell), geo, vcell, fixed, cs, nbr, tag, zeros(Int, length(cs)),
+                                Ref(0), Int32[], Int32[], surfaces, geosets, collect(x), rc, bnbr, spdlog.(M),
+                                Dict{Int32,T}(), T[])
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)
     append!(a.surfmeasure, sm)
@@ -208,6 +211,7 @@ function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
     bad(msg) = error("invalid adaptation state: " * msg)
     nv = length(a.x)
     live = .!isfree.(a.cells)
+    all(<=(a.clock[]), a.stamp) || bad("a simplex slot is stamped later than the last mesh change")
     for (k, c) in enumerate(a.cells)
         live[k] || continue
         allunique(c) || bad("simplex $k has repeated vertices $c")
