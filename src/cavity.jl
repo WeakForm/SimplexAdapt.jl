@@ -90,13 +90,12 @@ swapout!(ws::Workspace) = (ws.swapout[] = true; false)
 
 Evaluation of the insertion of a star `B(p, ∂C)`. `valid`: every new real simplex is visible (Caplan eq. 3.4), no
 simplex is repeated (Proposition 1, p. 49) and the volume of every cell tag and the measure of every surface are
-conserved; `visible`: the first of these holds (it is tested first). `qmin`: worst quality of the new real simplices;
-`ℓmin`, `ℓmax`: extreme lengths of the edges at `p`; `volume`: metric volume (Caplan eq. 2.14) and `count`: number
-of the new real simplices. Only `valid` and `visible` are set when `valid` is false.
+conserved. `qmin`: worst quality of the new real simplices; `ℓmin`, `ℓmax`: extreme lengths of the edges at `p`;
+`volume`: metric volume (Caplan eq. 2.14) and `count`: number of the new real simplices. Only `valid` is set when it is
+false.
 """
 struct Insertion{T}
     valid::Bool
-    visible::Bool
     qmin::T
     ℓmin::T
     ℓmax::T
@@ -293,32 +292,42 @@ end
 containsp(a, f::BoundaryFacet, p) = (c = a.cells[f.k]; p in c && c[f.i] != p)
 
 """
-    star!(ws, a, p, xp) -> Bool
+    star!(ws, a, p, xp, Mp = nothing; qmin = -Inf) -> Bool
 
 Build the star `B(p, ∂C)` of the vertex `p` at `xp` (Caplan eq. 3.3): on every facet of `∂C` not containing `p`, the
 simplex of `C` owning it with the opposite vertex replaced by `p`, with its tag. False as soon as a new real simplex
-is not visible, i.e. has no positive volume (Caplan eq. 3.4), or would be made from a ghost (`p` beyond the boundary).
+is not visible, i.e. has no positive volume (Caplan eq. 3.4), or would be made from a ghost (`p` beyond the boundary);
+given the metric `Mp` of `p`, also as soon as one has a quality below `qmin` (Caplan eqs. 2.14, 2.17). Each simplex
+is tested as soon as it is built, so that a rejected star is mostly built in part only.
 """
-function star!(ws::Workspace{d,N,T}, a::Adaptation, p, xp) where {d,N,T}
+function star!(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp = nothing; qmin = T(-Inf)) where {d,N,T}
     ws.applicable[] = 0                          # the star evaluated last is replaced
     empty!(ws.star)
     empty!(ws.startag)
     empty!(ws.starvol)
+    empty!(ws.starquality)
     empty!(ws.starnbr)
+    δp = Mp === nothing ? zero(T) : det(Mp)
     for (b, f) in enumerate(ws.boundary)
         containsp(a, f, p) && continue
         c = a.cells[f.k]
         new = setindex(c, p, f.i)
-        vol = zero(T)
+        vol, q = zero(T), T(NaN)
         if !isghost(new)
             isghost(c) && return false
             xs = map(v -> v == p ? xp : a.x[v], new)
             vol = volume(xs)
             normvolume(xs, vol) > VISTOL || return false
+            if Mp !== nothing
+                M, δ = elementmetric(map(v -> v == p ? Mp : a.M[v], new), map(v -> v == p ? δp : a.detM[v], new))
+                q = quality(xs, M, δ, vol)
+                q < qmin && return false
+            end
         end
         push!(ws.star, new)
         push!(ws.startag, a.tag[f.k])
         push!(ws.starvol, vol)
+        push!(ws.starquality, q)
         push!(ws.starnbr, setindex(zero(SVector{N,Int32}), Int32(b), f.i))
     end
     return true
@@ -447,32 +456,26 @@ end
 Evaluate the insertion of the star `B(p, ∂C)` for the cavity `ws.cavity` (prepared by `cavity!`) and the re-insertion
 vertex `p` at `xp` with metric `Mp`, without modifying the mesh. `p` may be an existing vertex (then its coordinates
 and metric are taken from `xp`, `Mp`) or `nextvertex(ws, a)`. A new simplex of a quality below `qmin` makes the
-insertion invalid; this cheap test comes right after visibility, before Proposition 1, the matching and conservation,
-since it rejects most candidates of a pass. After a valid evaluation, `apply!(ws, a, p)` performs the insertion.
+insertion invalid; this cheap test comes with visibility, as each new simplex is built (see `star!`), before
+Proposition 1, the matching and conservation, since it rejects most candidates of a pass. After a valid evaluation,
+`apply!(ws, a, p)` performs the insertion.
 """
 function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp; qmin = T(-Inf)) where {d,N,T}
     ws.applicable[] = 0
-    invalid(visible) = Insertion(false, visible, T(NaN), T(NaN), T(NaN), T(NaN), 0)
-    star!(ws, a, p, xp) || return invalid(false)
+    invalid = Insertion(false, T(NaN), T(NaN), T(NaN), T(NaN), 0)
+    star!(ws, a, p, xp, Mp; qmin) || return invalid
+    isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid
     q, volume, count = T(Inf), zero(T), 0
     δp = det(Mp)
-    empty!(ws.starquality)
     for (j, c) in enumerate(ws.star)
-        if isghost(c)
-            push!(ws.starquality, T(NaN))
-            continue
-        end
-        M, δ = elementmetric(map(v -> v == p ? Mp : a.M[v], c), map(v -> v == p ? δp : a.detM[v], c))  # (eq. 2.14)
-        push!(ws.starquality, quality(map(v -> v == p ? xp : a.x[v], c), M, δ, ws.starvol[j]))
+        isghost(c) && continue
         q = min(q, ws.starquality[j])
-        q < qmin && return invalid(true)
-        volume += sqrt(δ) * ws.starvol[j]
+        volume += sqrt(maximum(map(v -> v == p ? δp : a.detM[v], c))) * ws.starvol[j]     # (Caplan eq. 2.14)
         count += 1
     end
-    isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid(true)
     ℓmin, ℓmax = edgerange(ws, a, ws.star, p, xp, Mp)
     ws.applicable[] = p
-    return Insertion(true, true, q, ℓmin, ℓmax, volume, count)
+    return Insertion(true, q, ℓmin, ℓmax, volume, count)
 end
 
 # ---------------------------------------------------------------------------------------------------------------------

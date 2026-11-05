@@ -133,7 +133,7 @@ comment as `(Caplan eq. 2.17)`.
   4D Tesseract Linear case (after 10 adaptations: longest edge 7.4 and worst quality 0.03 with the fixed floor, 4.3
   and 0.07 with the minimum, the same conformity), and the other results change little (3D Linear: worst quality 0.37
   instead of 0.22). Separate floors for splits and collapses (0 and 0.2) gave no consistent gain. `evaluate` tests the
-  floor right after visibility, before Proposition 1 (cheaper rejections, same outcome).
+  floor with visibility, as each new simplex is built, before Proposition 1 (cheaper rejections, same outcome).
 - Collapses optionally reject new edges longer than `ℓmax` (not in Alg. 3.4; default off), so that they do not create
   edges a split would undo. With `ℓmax = √2` no edge ends longer than √2 after coarsening, but more short ones remain.
   Measured in the schedule: `ℓmax = 2` changes little, `ℓmax = √2` raises the number of simplices (4D: 1.26 to 1.42
