@@ -1,5 +1,5 @@
-# Edge and facet swaps (Caplan Table 3.1, Alg. 3.2 and 3.3, pp. 50, 54–55): the shell of an edge or the two simplices
-# of a facet, re-inserted from one of their vertices. Design: CONTRIBUTING.md, "Method", "Boundaries".
+# Edge swaps (Caplan Table 3.1, Alg. 3.2 and 3.3, pp. 50, 54–55): the shell of an edge, re-inserted from one of its
+# vertices. Design: CONTRIBUTING.md, "Method", "Boundaries".
 
 # quality of the real simplex c in the metric of its vertex of largest determinant (Caplan eqs. 2.14, 2.17)
 cellquality(a::Adaptation, c) = quality(a.x[c], elementmetric(a.M[c]))
@@ -45,28 +45,6 @@ function swapedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax
     return true
 end
 
-"""
-    swapfacet!(ws, a, k, i, q0, ℓmin, ℓmax) -> Bool
-
-Swap the facet opposite local vertex `i` of simplex `k`: re-insert the two simplices sharing it from the vertex of `k`
-opposite the facet, which replaces them by the `d` simplices around the edge joining their opposite vertices (Caplan
-Table 3.1; the 2-3 swap in 3D). Accepted as `swapedge!`. Facets on a surface are not swapped.
-"""
-function swapfacet!(ws::Workspace, a::Adaptation, k, i, q0, ℓmin, ℓmax)
-    l = a.nbr[k][i]
-    # a ghost or two cell tags: the facet is on a surface, which the swap would remove
-    (isghost(a.cells[k]) || isghost(a.cells[l]) || a.tag[k] != a.tag[l]) && return false
-    empty!(ws.cavity)
-    push!(ws.cavity, k, l)
-    cavity!(ws, a)
-    # of the vertices N(C), those of the facet re-insert C itself and the two opposite ones give the same star
-    p = a.cells[k][i]
-    s = evaluate(ws, a, p, a.x[p], a.M[p]; qmin = q0)
-    s.valid && s.qmin > q0 && ℓmin <= s.ℓmin && s.ℓmax <= ℓmax || return false
-    apply!(ws, a, p)
-    return true
-end
-
 # the edges of the simplices of quality at most qt, each once as (q, v, w, k) with the worst quality q of those
 # simplices (that of its shell) and one of them, k, worst first: the candidates of Caplan Alg. 3.2 (lines 2–6) without
 # visiting every edge
@@ -89,38 +67,16 @@ function badedges!(ws::Workspace{d,N}, a::Adaptation, qt) where {d,N}
     return sort!(resize!(edges, n); alg = QuickSort)
 end
 
-# facet swaps of the simplices of quality at most qt; simplices created on the way are left to the next iteration
-function swapfacets!(ws::Workspace, a::Adaptation{d,N}, qt, ℓmin, ℓmax, debug) where {d,N}
-    n = 0
-    for k in eachindex(a.cells)
-        c = a.cells[k]
-        (isfree(c) || isghost(c)) && continue
-        q = cellquality(a, c)
-        q > qt && continue
-        for i in 1:N
-            l = a.nbr[k][i]
-            isghost(a.cells[l]) && continue
-            swapfacet!(ws, a, k, i, min(q, cellquality(a, a.cells[l])), ℓmin, ℓmax) || continue
-            n += 1
-            debug && check(a)
-            break                                    # k is gone
-        end
-    end
-    return n
-end
-
 """
-    swapedges!(ws, a, qt; maxiter = typemax(Int), facetswaps = true, debug = false) -> number of swaps
+    swapedges!(ws, a, qt; maxiter = typemax(Int), debug = false) -> number of swaps
 
 Swap the edges whose shell has a simplex of quality at most `qt`, each with the worst quality of its shell as `q0`
 (see `swapedge!`; Caplan Alg. 3.2), those of the worst simplices first, until an iteration swaps nothing or for
 `maxiter` iterations (Caplan p. 53: until no change for `qt = 0.4`, five iterations for `qt = 0.8`). The edge length
-range of the mesh is taken at the start of every iteration and never widens. With `facetswaps`, the simplices still of
-quality at most `qt` after the edge swaps of an iteration try facet swaps (`swapfacet!`; in 2D these are edge swaps).
-With `debug`, the state is checked after every swap.
+range of the mesh is taken at the start of every iteration and never widens. With `debug`, the state is checked after
+every swap.
 """
-function swapedges!(ws::Workspace, a::Adaptation{d}, qt; maxiter = typemax(Int), facetswaps = true,
-                    debug = false) where {d}
+function swapedges!(ws::Workspace, a::Adaptation, qt; maxiter = typemax(Int), debug = false)
     total = 0
     for _ in 1:maxiter
         (; ℓmin, ℓmax) = extremes(a)                                # (Caplan Alg. 3.3, lines 1–2), O(n)
@@ -134,7 +90,6 @@ function swapedges!(ws::Workspace, a::Adaptation{d}, qt; maxiter = typemax(Int),
             n += 1
             debug && check(a)
         end
-        facetswaps && d > 2 && (n += swapfacets!(ws, a, qt, ℓmin, ℓmax, debug))
         total += n
         n == 0 && break
     end

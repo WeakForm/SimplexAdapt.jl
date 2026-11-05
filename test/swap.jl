@@ -1,4 +1,4 @@
-# Tests of the swap operators: edge and facet swaps (Caplan Alg. 3.3, Table 3.1) and the swap pass (Alg. 3.2).
+# Tests of the edge swap (Caplan Alg. 3.3, Table 3.1) and the swap pass (Alg. 3.2).
 
 qualities(a) = [cellquality(a, c) for c in a.cells if !isfree(c) && !isghost(c)]
 
@@ -41,34 +41,22 @@ end
 # a Kuhn mesh with poor simplices in a constant metric that is anisotropic and rotated against it
 poorstate(d, n = d == 4 ? 2 : 4) = kuhnstate(n, d, rotatedmetric(d, 1 / n, 5, 6))
 
-# the first edge of a, and the first facet of a real simplex, whose swap is accepted; searched for on copies of a
-function firstswaps(ws, a::Adaptation{d,N}, ℓmin, ℓmax) where {d,N}
+# the first edge of a whose swap is accepted; searched for on a copy of a
+function firstswap(ws, a, ℓmin, ℓmax)
     b = deepcopy(a)
-    edge = first(e for e in alledges(b) if swapedge!(ws, b, e..., shellquality(ws, b, e...), ℓmin, ℓmax))
-    b = deepcopy(a)
-    real(k, i) = !isghost(b.cells[k]) && !isghost(b.cells[b.nbr[k][i]])
-    facet = first((k, i) for k in livecells(b) for i in 1:N
-                  if real(k, i) && swapfacet!(ws, b, k, i, worstquality(b, b.cells[[k, b.nbr[k][i]]]), ℓmin, ℓmax))
-    return edge, facet
+    return first(e for e in alledges(b) if swapedge!(ws, b, e..., shellquality(ws, b, e...), ℓmin, ℓmax))
 end
 
-# bytes allocated by an accepted and two rejected edge swaps and an accepted facet swap of the state a (which they
-# modify), and whether the accepted ones are. The search for them warms up the workspace; the mesh arrays get room for
-# the new simplices and free slots, since their growth is not scratch.
-function swapallocations(ws, a::Adaptation{d,N}) where {d,N}
+# bytes allocated by an accepted and two rejected edge swaps of the state a (which they modify), and whether the
+# accepted one is. The search for it warms up the workspace; the mesh arrays get room for the new simplices and free
+# slots, since their growth is not scratch.
+function swapallocations(ws, a)
     (; ℓmin, ℓmax) = extremes(a)
-    (v, w), (k, i) = firstswaps(ws, a, ℓmin, ℓmax)
-    b = deepcopy(a)                                          # for the facet swap
-    for m in (a, b)
-        foreach(x -> sizehint!(x, length(x) + 100), (m.cells, m.nbr, m.tag, m.freecells))
-    end
+    v, w = firstswap(ws, a, ℓmin, ℓmax)
+    foreach(x -> sizehint!(x, length(x) + 100), (a.cells, a.nbr, a.tag, a.freecells))
     q0 = shellquality(ws, a, v, w)
     n = @allocated swapedge!(ws, a, v, w, q0, ℓmin, ℓmax)
     swapped = isempty(shell!(ws.cavity, ws, a, v, w))
-    q0 = worstquality(b, b.cells[[k, b.nbr[k][i]]])
-    f = StaticArrays.deleteat(b.cells[k], i)
-    n += @allocated swapfacet!(ws, b, k, i, q0, ℓmin, ℓmax)
-    swapped &= !any(c -> !isfree(c) && all(in(c), f), b.cells)
     # an interior edge rejected by the quality test, an edge on a surface rejected by the length test after complete
     # evaluations (in 2D, by the geometry hierarchy)
     onsurface((v, w)) = !isempty(intersect(surfaceset(a, v), surfaceset(a, w)))
@@ -121,29 +109,6 @@ end
             @test isempty(shell!(ws.cavity, ws, a, v, w))
         end
         @test nswap > 0
-        @test ws.inconsistent[] == 0
-    end
-
-    @testset "swapfacet!" begin
-        a, ws = perturbedstate(d, 2)
-        (; ℓmin, ℓmax) = extremes(a)
-        nswap, nsurface = 0, 0
-        for k in livecells(a), i in 1:d+1
-            c, l = a.cells[k], a.nbr[k][i]
-            (isfree(c) || isghost(c)) && continue            # removed by an earlier swap, or a ghost
-            if isghost(a.cells[l]) || a.tag[k] != a.tag[l]
-                @test !swapfacet!(ws, a, k, i, -Inf, 0, Inf) # facets on a surface stay
-                nsurface += 1
-                continue
-            end
-            q0 = worstquality(a, a.cells[[k, l]])
-            swapfacet!(ws, a, k, i, q0, ℓmin, ℓmax) || continue
-            nswap += 1
-            @test check(a)
-            @test newquality(ws, a) > q0
-            @test count(!isghost, a.cells[ws.slots]) == d
-        end
-        @test nswap > 0 && nsurface > 0
         @test ws.inconsistent[] == 0
     end
 

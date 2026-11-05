@@ -63,7 +63,7 @@ struct Workspace{d,N,T}
     surfchange::Vector{T}                        # change of measure per surface
     surfscale::Vector{T}
     set::Vector{Int32}                           # surface set of a new vertex
-    edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (length, v, w, simplex containing (v, w))
+    edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (key, v, w, simplex containing (v, w)); key: a length or quality
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
     applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
     inconsistent::Base.RefValue{Int}             # stars rejected by `connect!` (a bug if ever nonzero)
@@ -259,6 +259,7 @@ simplex of `C` owning it with the opposite vertex replaced by `p`, with its tag.
 is not visible, i.e. has no positive volume (Caplan eq. 3.4), or would be made from a ghost (`p` beyond the boundary).
 """
 function star!(ws::Workspace{d,N,T}, a::Adaptation, p, xp) where {d,N,T}
+    ws.applicable[] = 0                          # the star evaluated last is replaced
     empty!(ws.star)
     empty!(ws.startag)
     empty!(ws.starvol)

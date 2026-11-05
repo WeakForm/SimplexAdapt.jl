@@ -3,7 +3,7 @@ using SimplexAdapt: Adaptation, check, extract, symeigen, spdlog, spdexp, edgele
 using SimplexAdapt: Workspace, ball!, shell!, cavity!, star!, isunique, evaluate, apply!, nextvertex, isfree, isghost,
                     locate, interpolatemetric, splitedge!, splitedges!, smoothvertex!, smoothvertices!, connect!,
                     conserves, edgesurfaces!, collapseedge!, collapseedges!
-using SimplexAdapt: relocate!, extremes, cellquality, worstquality, swapedge!, swapfacet!, swapedges!
+using SimplexAdapt: relocate!, extremes, cellquality, worstquality, swapedge!, swapedges!
 
 include("meshes.jl")
 
@@ -33,7 +33,7 @@ end
         # edge length: constant metric gives the plain metric length, and it is symmetric
         Mp, Mq, e = randspd(rng, d), randspd(rng, d), @SVector(randn(rng, d))
         @test edgelength(Mp, Mp, e) ≈ sqrt(e' * Mp * e)
-        @test edgelength(Mp, Mq, e) ≈ edgelength(Mq, Mp, -e)
+        @test edgelength(Mp, Mq, e) == edgelength(Mq, Mp, -e)          # bitwise symmetric
         # the logarithmic mean of ℓ and ℓ(1 + 5e-7), and of ℓ and 2ℓ
         @test edgelength(Mp, Mp * (1 + 1e-6), e) ≈ sqrt(e' * Mp * e) * (1 + 0.25e-6) rtol = 1e-9
         @test edgelength(Mp, 4Mp, e) ≈ sqrt(e' * Mp * e) / log(2)

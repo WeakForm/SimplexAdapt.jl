@@ -10,8 +10,8 @@ behavior is documented in the docstrings; coding agents additionally follow `CLA
 ## Scope
 
 **In scope:** meshes of `d`-simplices in `ℝ^d`, `d = 2, 3, 4` (any `d ≥ 2` where nothing dimension-specific is
-needed); one metric per vertex; the local cavity operators edge collapse, edge split, edge and facet swap and vertex
-smoothing, scheduled as in Caplan's thesis; cell tags (subdomains) and boundary facet tags preserved through
+needed); one metric per vertex; the local cavity operators edge collapse, edge split, edge swap and vertex smoothing,
+scheduled as in Caplan's thesis; cell tags (subdomains) and boundary facet tags preserved through
 adaptation; boundaries that are piecewise planar per tag, or curved through a user projection per tag; mesh-only
 metric utilities (complexity scaling, step limiting, implied metric, intersection, gradation); extrusion of a `d`-mesh
 into a `(d+1)`-mesh of time slabs.
@@ -80,8 +80,9 @@ comment as `(Caplan eq. 2.17)`.
 - **Cavity operator** (Sect. 3.2, pp. 44–50): remove a cavity `C` (the simplices around a vertex, edge or facet,
   eq. 3.2), insert the star `B(p, ∂C)` of a re-insertion vertex `p` (eq. 3.3). Every operator is one choice of cavity
   and re-insertion vertex (Table 3.1, p. 50): collapse (ball of `v₀`, `p = v₁`), split (shell of an edge, `p` its
-  midpoint), edge swap (shell of an edge, `p` a vertex of it), facet swap (simplices of a facet, `p` a vertex of
-  them), smoothing (ball of `p`, `p` moved). Validity of an insertion: positive volumes (visibility, eq. 3.4, p. 46)
+  midpoint), edge swap (shell of an edge, `p` a vertex of it), smoothing (ball of `p`, `p` moved). Facet swaps (the
+  two simplices of a facet) were implemented and measured: no gain in worst or mean quality in 3D and 4D after edge
+  swaps, 20 % slower swap passes; they were removed. Validity of an insertion: positive volumes (visibility, eq. 3.4, p. 46)
   and Proposition 1 (p. 49), which needs only the ball of `p`.
 - **Closed mesh:** boundary facets are closed by ghost simplices joining them to a virtual vertex (Alg. 3.6, line 1), so
   every simplex has `d + 1` neighbors and boundary cavities need no special case. Ghosts are removed on output.
@@ -105,6 +106,12 @@ comment as `(Caplan eq. 2.17)`.
   rejections, same outcome).
 - Collapses optionally reject new edges longer than `ℓmax` (not in Alg. 3.4; default off), so that they do not create
   edges a split would undo. With `ℓmax = √2` no edge ends longer than √2 after coarsening, but more short ones remain.
+- Swaps must improve the worst quality of their cavity strictly (Alg. 3.3, line 15 also accepts equality): every swap
+  then raises the sorted list of qualities of the mesh, so swap passes terminate. The edge length range a swap must
+  not widen is taken once per pass iteration, not per swap (Alg. 3.3, lines 1–2): it only narrows during a pass. The
+  candidates of a pass are the edges of the simplices below the target quality, worst first; that is the set of
+  Alg. 3.2, lines 2–6, without visiting every edge. Edges on `d - 1` or more surfaces stand for Caplan's geometry
+  Edges (p. 51) and are never swapped; in 2D, that is every boundary and interface edge.
 - The unit vector `e` of eq. 3.10 is the edge vector divided by its metric length: a step of `ω` is then measured in
   the local mesh size, not in absolute units.
 - Geometric fidelity is checked by conservation (volume per cell tag, measure per surface), not by projection onto
@@ -214,7 +221,7 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
 1. **Core** (topology and checks): package skeleton, metric primitives (log/exp of SPD matrices, length, volume,
    quality, log-Euclidean mean), building the closed adaptation state from `x`, cells and boundary facets, `check`,
    extraction of the output, Kuhn test meshes. No operators yet.
-2. **Operators:** cavity kernel with Proposition 1, smoothing, collapse, split, edge and facet swaps; the schedule of
+2. **Operators:** cavity kernel with Proposition 1, smoothing, collapse, split, edge swaps; the schedule of
    Alg. 3.6; `adapt` on planar boundaries; tests in `d = 2, 3, 4`.
 3. **Performance:** allocation-free kernels, profiling, the throughput gate; edge lists without sorting where
    possible. Known costs (2026-11-05): passes re-evaluate rejected edges in every repeat (the √2 split pass on the 4D

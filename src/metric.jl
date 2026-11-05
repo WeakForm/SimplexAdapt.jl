@@ -60,9 +60,10 @@ Length of the edge vector `e = q - p` under the metrics `Mp`, `Mq` of its end po
 the length along the edge (Caplan eq. 2.12): the logarithmic mean of the end point lengths.
 """
 function edgelength(Mp::SMatrix, Mq::SMatrix, e::SVector)
-    lp, lq = sqrt(dot(e, Mp * e)), sqrt(dot(e, Mq * e))
-    x = lp / lq - 1                              # r - 1; ℓ = ℓ_q (r - 1) / log r
-    return abs(x) < 1e-4 ? lq * (1 + x / 2 - x^2 / 12) : lq * x / log1p(x)
+    # ordered, so that the length is the same to the last bit from either end point
+    l, L = minmax(sqrt(dot(e, Mp * e)), sqrt(dot(e, Mq * e)))
+    x = L / l - 1                                # r - 1 for r = L / l; ℓ = l (r - 1) / log r
+    return x < 1e-4 ? l * (1 + x / 2 - x^2 / 12) : l * x / log1p(x)
 end
 
 # columns x_i - x_1
