@@ -95,7 +95,8 @@ function normvolume(xs::SVector{N,SVector{d,T}}, v = volume(xs)) where {N,d,T}
     for j in 2:N, i in 1:j-1
         h2 = max(h2, sum(abs2, xs[j] - xs[i]))
     end
-    return v / sqrt(h2)^d
+    h = sqrt(h2)
+    return v / prod(ntuple(_ -> h, Val(d)))      # a product: a power with an integer exponent is slow (compensated)
 end
 
 const VISTOL = 1e-12     # smallest `normvolume` of a valid simplex
