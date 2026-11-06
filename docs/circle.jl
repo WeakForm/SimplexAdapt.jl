@@ -1,8 +1,10 @@
 # The README mesh: the unit square adapted to an anisotropic metric along the circle |x - c| = 0.3, with sizes h_n
-# across and h_t along it. Writes circle.vtk; docs/render.py renders it and docs/mesh.typ composes the figure:
+# across and h_t along it. Writes circle.vtk; docs/render.py renders it (edge colour per GitHub theme) and
+# docs/mesh.typ composes the figure:
 #     julia --project docs/circle.jl
-#     pvpython docs/render.py circle.vtk docs/img/circle_full.png 0 1 0 1 0.8
-#     pvpython docs/render.py circle.vtk docs/img/circle_zoom.png 0.785 0.815 0.485 0.515 1.5
+#     pvpython docs/render.py circle.vtk docs/img/circle-full-light.png 0 1 0 1 0.8 '#2e3436'
+#     pvpython docs/render.py circle.vtk docs/img/circle-zoom-light.png 0.785 0.815 0.485 0.515 1.5 '#2e3436'
+# and the same with -dark.png and '#d1d7e0'.
 using SimplexAdapt, StaticArrays, LinearAlgebra
 function metric(p)
     r = p - SVector(0.5, 0.5)
