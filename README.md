@@ -5,10 +5,36 @@ Given a mesh and a Riemannian metric at its vertices, it returns a mesh whose ed
 metric, using dimension-independent cavity operators (collapse, split, swaps, smoothing) after Caplan's thesis (MIT,
 2019). Initial meshes come from Gmsh or from extruding a spatial mesh in time.
 
+![The unit square adapted to a metric along a circle, with a zoom on the layer](docs/img/mesh.png)
+
+*The unit square adapted to a metric along a circle, with sizes 0.001 across and 0.015 along it (`docs/circle.jl`):
+5354 triangles, 99 % of the edges of length in [1/√2, √2] in the metric, mean quality 0.95. Right: the red window,
+0.03 wide.*
+
 **Status:** under development. Done: metric primitives, the closed adaptation state with boundary and interface
-classification, the validity check, the cavity kernel, the background metric, the operators (edge split, edge
-collapse, edge swap, vertex smoothing), the schedule, `adapt`, and the implied metric and step limiting. Next:
-performance and the remaining metric utilities (see the roadmap in `CONTRIBUTING.md`).
+classification, the validity check, the cavity kernel, the operators (edge split, edge collapse, edge swap, vertex
+smoothing), the schedule, `adapt`, the implied metric and step limiting, single-thread performance. Next: threading
+and the remaining metric utilities (see the roadmap in `CONTRIBUTING.md`).
+
+## Performance
+
+One thread of an AMD Ryzen 9 9950X (Julia 1.12, commit c73291a), against avro (Caplan's C++ code) on identical
+inputs: the meshes and limited metrics of all adaptations of an anisotropic adaptive loop for a Poisson problem with
+an internal layer of width 0.03 (a line in 2D, a cone in 3D, a sphere growing in time in 4D), 10² to 3.7 · 10⁶
+input cells (`docs/data`). Both outputs are measured in the input metric; SA is SimplexAdapt.
+
+| d | time per output cell | avro time / SA time | quasi-unit edges, SA / avro | mean quality, SA / avro |
+|---|---|---|---|---|
+| 2 | 5.7–14 µs | 11–103 | 0.96–0.99 / 0.84–0.98 | 0.91–0.94 / 0.86–0.92 |
+| 3 | 25–48 µs | 4.8–18 | 0.95–0.98 / 0.82–0.94 | 0.83–0.87 / 0.79–0.85 |
+| 4 | 77–107 µs | 4.2–10 | 0.92–0.94 / 0.78–0.85 | 0.77–0.80 / 0.69–0.75 |
+
+SimplexAdapt adapted every input, the largest 4D one (3.7 · 10⁶ → 7.3 · 10⁶ pentatopes) in 13 minutes; avro
+reached the time limit of 1 h on the inputs of 1.0 · 10⁶ (2D) and 1.7 · 10⁶ cells (3D), so the larger ones were not
+run, and crashed on those of 1.8 · 10⁶ and 3.7 · 10⁶ (4D). The time per output cell is constant up to about 2 · 10⁵ cells and then grows, by 2.1
+(2D), 1.8 (3D) and 1.3 times (4D) at 4–7 · 10⁶ cells.
+
+![Time per adaptation and fraction of quasi-unit edges against the input size](docs/img/benchmark.svg)
 
 ## Usage
 
