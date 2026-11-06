@@ -1,0 +1,104 @@
+# Literature
+
+SimplexAdapt.jl implements methods from the publications below. Each entry says what was taken and where it is used,
+followed by its BibTeX record. Section, equation and algorithm numbers refer to the publication; page numbers of the
+thesis are PDF pages.
+
+## Metric-based adaptation with cavity operators
+
+**Caplan (2019).** Four-dimensional anisotropic mesh adaptation for spacetime numerical simulations. PhD thesis,
+Massachusetts Institute of Technology.
+
+The method of the package; its implementation in the thesis is avro.
+
+- Metric geometry (Sect. 2.2–2.3): the edge length with the end point metrics and a geometric variation of the length
+  between them (eq. 2.12); simplex volume and quality under one constant metric, that of the vertex with the largest
+  determinant (eqs. 2.14, 2.17); quasi-unit edges, of length in `[1/√2, √2]` (eq. 2.16). Used in `src/metric.jl`.
+- The metric field (pp. 33–35): the input mesh kept as a static background mesh, with log-Euclidean interpolation of
+  its vertex metrics (eq. 2.15) at the barycentric coordinates of the background simplex that contains a point. Used
+  in `src/background.jl`.
+- The metric under which a simplex has unit edges (eq. 2.19), averaged log-Euclidean at the vertices (eq. 2.15), and
+  the limiting of the step from the implied to the target metric (Alg. 3.7, eq. 2.45). Used in `implied_metric` and
+  `limit_metric` (`src/metricfield.jl`). The step is limited by its eigenvalues instead of entrywise as in eq. 2.45,
+  so that the limit does not depend on the coordinate axes.
+- The cavity operator (Sect. 3.2): a cavity (eq. 3.2) replaced by the star of a re-insertion vertex (eq. 3.3), valid
+  if every new simplex is visible (eq. 3.4) and none is repeated (Proposition 1, p. 49). Used in `src/cavity.jl`.
+- The operators as choices of cavity and re-insertion vertex (Table 3.1): vertex smoothing (Alg. 3.1, eq. 3.10), edge
+  swaps (Alg. 3.2, 3.3), edge collapse (Alg. 3.4) and edge split (Alg. 3.5), with the DOF control in 4D
+  (pp. 53–54). Used in `src/smooth.jl`, `src/swap.jl`, `src/collapse.jl` and `src/split.jl`.
+- The schedule (Sect. 3.4, Alg. 3.6): collapses and splits with swaps when they are rejected (swapout), then swaps
+  and smoothing; the boundary closed by ghost simplices (Alg. 3.6, line 1). Used in `src/schedule.jl` and
+  `src/state.jl`.
+- The complexity of a metric (eq. 3.15) and the fraction of quasi-unit edges as measures of conformity. Used in
+  `test/adapt.jl`.
+
+<details><summary>BibTeX</summary>
+
+```bibtex
+@phdthesis{Caplan:2019aa,
+  author = {Caplan, Philip Claude},
+  title  = {Four-Dimensional Anisotropic Mesh Adaptation for Spacetime Numerical Simulations},
+  school = {Massachusetts Institute of Technology},
+  year   = {2019},
+  url    = {https://dspace.mit.edu/handle/1721.1/122367}
+}
+```
+
+</details>
+
+**Loseille, Alauzet, Menier (2017).** Unique cavity-based operator and hierarchical domain partitioning for fast
+parallel generation of anisotropic meshes. *Computer-Aided Design* 85, 53–67.
+
+- The unique cavity-based operator (Sect. 2.5, eq. 1): every mesh modification is the re-insertion of one vertex in a
+  cavity, `H_{k+1} = H_k − C_P + B_P`. Caplan's cavity operator generalizes it to any dimension (Sect. 3.2 there).
+  Used in `src/cavity.jl`.
+- The generation of a unit mesh by collapses and splits followed by an optimization of the quality (Sect. 2.1–2.2),
+  which Caplan's schedule builds on (Sect. 3.4 there). Used in `src/schedule.jl`.
+- Hierarchical domain partitioning (Sect. 3): the model for parallel adaptation in the roadmap of `CONTRIBUTING.md`.
+
+<details><summary>BibTeX</summary>
+
+```bibtex
+@article{Loseille:2017aa,
+  author  = {Loseille, Adrien and Alauzet, Fr{\'e}d{\'e}ric and Menier, Victorien},
+  title   = {Unique Cavity-Based Operator and Hierarchical Domain Partitioning for Fast Parallel Generation of
+             Anisotropic Meshes},
+  journal = {Computer-Aided Design},
+  year    = {2017},
+  volume  = {85},
+  pages   = {53--67},
+  doi     = {10.1016/j.cad.2016.09.008}
+}
+```
+
+</details>
+
+## Metrics and unit meshes
+
+**Loseille, Alauzet (2011).** Continuous mesh framework part I: well-posed continuous interpolation error. *SIAM
+Journal on Numerical Analysis* 49(1), 38–60.
+
+- Unit elements and unit meshes with respect to a metric (Def. 2.1, 2.6), and the unique metric for which a given
+  element is unit (Prop. 2.2), stated for tetrahedra. Its `d`-dimensional form (Caplan eq. 2.19) is the metric of a
+  simplex in `implied_metric` (`src/metricfield.jl`).
+- Quasi-unit elements, with edge lengths in `[1/√2, √2]` (Def. 2.7), the target of `adapt` and the conformity measure
+  of the tests.
+- The complexity of a metric, `∫ √det M dx`, the continuous counterpart of the number of vertices (Sect. 2.3). Used in
+  `test/adapt.jl`.
+
+<details><summary>BibTeX</summary>
+
+```bibtex
+@article{Loseille:2011aa,
+  author  = {Loseille, Adrien and Alauzet, Fr{\'e}d{\'e}ric},
+  title   = {Continuous Mesh Framework Part I: Well-Posed Continuous Interpolation Error},
+  journal = {SIAM Journal on Numerical Analysis},
+  year    = {2011},
+  volume  = {49},
+  number  = {1},
+  pages   = {38--60},
+  doi     = {10.1137/090754078}
+}
+```
+
+</details>
