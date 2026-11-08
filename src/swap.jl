@@ -84,12 +84,11 @@ end
 
 Swap the edges whose shell has a simplex of quality at most `qt`, each with the worst quality of its shell as `q0`
 raised by the factor `SWAPIMPROVE` (see `swapedge!`; Caplan Alg. 3.2), those of the worst simplices first, until an
-iteration swaps nothing or for
-`maxiter` iterations (Caplan p. 53: until no change for `qt = 0.4`, five iterations for `qt = 0.8`). The edge length
-range of the mesh is taken at the start of every iteration and never widens, so a shell whose swap was rejected is not
-evaluated again until it changes (see `isrejected`). After the first iteration, only the edges touched since the
-previous iteration began are listed, so an edge whose shell changes during an iteration waits for the next one. With
-`debug`, the state is checked after every swap.
+iteration swaps nothing or for `maxiter` iterations (Caplan p. 53: until no change for `qt = 0.4`, five iterations for
+`qt = 0.8`). The edge length range of the mesh is taken at the start of every iteration and never widens, so a shell
+whose swap was rejected is not evaluated again until it changes (see `isrejected`). After the first iteration, only the
+edges touched since the previous iteration began are listed, so an edge whose shell changes during an iteration waits
+for the next one. With `debug`, the state is checked after every swap.
 """
 function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(Int), debug = false) where {d,N,T}
     total = 0

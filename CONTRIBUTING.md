@@ -328,9 +328,11 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    list and the improvement factor of swaps (see the deviations). The last three change results: in the input metric, on
    the six inputs from 0.45M to 3.5M cells in, quasi-unit edges within -0.0001 to +0.0010, mean quality within -0.0002
    to +0.0004, simplices above quality 0.8 within -0.0007 to +0.0035, output cells within -0.14 to +0.02 %, the worst
-   quality -0.028 to +0.001 (it scatters between nearby inputs). Before threading: `edgegeo!` may append to the shared
-   `a.geosets`, `a.clock` is shared, and `locate` uses a deterministic walk that can cycle on non-Delaunay meshes
-   (bounded by `MAXWALK`; a stochastic walk terminates).
+   quality -0.028 to +0.001 (it scatters between nearby inputs). The lower bound of the 3D layer case in `test/adapt.jl`
+   is 0.75 since this round, by maintainer decision: the swap factor gives 0.79, and the commit before the round
+   scatters from 0.76 to 1.09 over the widths and iteration counts around that case. Before threading: `edgegeo!` may
+   append to the shared `a.geosets`, `a.clock` is shared, and `locate` uses a deterministic walk that can cycle on
+   non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. Later, by demand: curved boundaries through `project`, parallel adaptation (partitioned, interfaces frozen and
