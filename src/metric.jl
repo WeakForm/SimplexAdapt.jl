@@ -142,5 +142,11 @@ function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}, δ = det(M), v = 
     for j in 2:N, i in 1:j-1
         s += quadratic(M, xs[i] - xs[j])
     end
-    return qualityscale(d) * copysign(abs(v)^(2 / d), v) / s
+    return qualityscale(d) * copysign(rootpower(abs(v), Val(d)), v) / s
 end
+
+# v^(2/d) for v ≥ 0 (the exponent of Caplan eq. 2.17), by the fast roots where the exponent allows
+rootpower(v, ::Val{2}) = v
+rootpower(v, ::Val{3}) = (r = cbrt(v); r * r)
+rootpower(v, ::Val{4}) = sqrt(v)
+rootpower(v, ::Val{d}) where {d} = v^(2 / d)

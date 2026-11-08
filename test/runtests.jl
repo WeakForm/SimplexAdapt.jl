@@ -38,6 +38,7 @@ end
         # the logarithmic mean of ℓ and ℓ(1 + 5e-7), and of ℓ and 2ℓ
         @test edgelength(Mp, Mp * (1 + 1e-6), e) ≈ sqrt(e' * Mp * e) * (1 + 0.25e-6) rtol = 1e-9
         @test edgelength(Mp, 4Mp, e) ≈ sqrt(e' * Mp * e) / log(2)
+        @test all(v -> SimplexAdapt.rootpower(v, Val(d)) ≈ v^(2 / d), exp.(5 .* randn(rng, 100)))
         # the bounds of the logarithmic mean decide a threshold test as the edge length would, also at the threshold
         @test all(1:5000) do _
             Mp = randspd(rng, d) * exp(2randn(rng))
