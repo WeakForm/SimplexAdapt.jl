@@ -79,9 +79,10 @@ end
 function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
-                            Marks(), Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
-                            Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], zeros(Int, length(a.x)), Ref(false),
-                            Ref(zero(Int32)), Ref(false), Ref(0))
+                            Marks(), Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)),
+                            zeros(T, length(a.surfaces)), Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[],
+                            Tuple{Int32,Int32,Int}[], zeros(Int, length(a.x)), Ref(false), Ref(zero(Int32)), Ref(false),
+                            Ref(0))
 end
 
 # reject a split or collapse at a test after which Caplan swaps the edge out instead (Alg. 3.4, lines 12–15, 18–21;
@@ -281,8 +282,10 @@ end
 
 Whether the edge `(v, w)`, rejected at time `t >= 0`, provably has an unchanged shell since then, without building
 it: every change of a simplex touches all its vertices (`ws.vtouch`, set with the stamps), so a simplex of the shell
-stamped after `t` would have touched both `v` and `w` after `t`. The edge also still exists: only a change at both
-ends removes it.
+stamped after `t` would have touched both `v` and `w` after `t`. A simplex removed from the shell does too: `v` and `w`
+stay on the boundary of its cavity, so the outer simplices there, and the new ones, are touched. For that reason the
+edge also still exists. Valid only within a pass that removes no vertices (the split and swap passes): a removed
+vertex lies inside its cavity and is not touched.
 """
 untouched(ws::Workspace, v, w, t) = t >= 0 && (ws.vtouch[v] <= t || ws.vtouch[w] <= t)
 
