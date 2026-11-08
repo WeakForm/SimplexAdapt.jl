@@ -74,6 +74,20 @@ function edgelength(Mp::SMatrix, Mq::SMatrix, e::SVector)
     return x < 1e-4 ? l * (1 + x / 2 - x^2 / 12) : l * x / log1p(x)
 end
 
+# the lengths of the edge vector e under the metrics of its end points (ordered), for threshold tests by the bounds of
+# the logarithmic mean: `edgelength` lies between √(lL) and (l + L)/2
+@inline endlengths(Mp::SMatrix, Mq::SMatrix, e::SVector) = minmax(sqrt(quadratic(Mp, e)), sqrt(quadratic(Mq, e)))
+
+# margin of the threshold tests by these bounds, far above round-off: a test decided by a bound agrees with the test
+# of the edge length itself (which is computed only when the bound does not decide)
+const BOUNDTOL = 1e-12
+
+# whether the length of the edge with end point lengths l <= L can exceed t: false only if (l + L)/2 is below t
+@inline maybelonger(l, L, t) = (l + L) / 2 >= t * (1 - BOUNDTOL)
+
+# whether the length of the edge with end point lengths l <= L can be below t: false only if √(lL) is above t
+@inline maybeshorter(l, L, t) = l * L <= t^2 * (1 + BOUNDTOL)
+
 # columns x_i - x_1
 jacobian(xs::SVector{N,SVector{d,T}}) where {N,d,T} = smatrix((i, j) -> xs[j+1][i] - xs[1][i], Val(d), T)
 
@@ -128,5 +142,11 @@ function quality(xs::SVector{N,SVector{d,T}}, M::SMatrix{d,d}, δ = det(M), v = 
     for j in 2:N, i in 1:j-1
         s += quadratic(M, xs[i] - xs[j])
     end
-    return qualityscale(d) * copysign(abs(v)^(2 / d), v) / s
+    return qualityscale(d) * copysign(rootpower(abs(v), Val(d)), v) / s
 end
+
+# v^(2/d) for v ≥ 0 (the exponent of Caplan eq. 2.17), by the fast roots where the exponent allows
+rootpower(v, ::Val{2}) = v
+rootpower(v, ::Val{3}) = (r = cbrt(v); r * r)
+rootpower(v, ::Val{4}) = sqrt(v)
+rootpower(v, ::Val{d}) where {d} = v^(2 / d)

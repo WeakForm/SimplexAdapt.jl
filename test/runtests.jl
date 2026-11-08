@@ -38,6 +38,17 @@ end
         # the logarithmic mean of ℓ and ℓ(1 + 5e-7), and of ℓ and 2ℓ
         @test edgelength(Mp, Mp * (1 + 1e-6), e) ≈ sqrt(e' * Mp * e) * (1 + 0.25e-6) rtol = 1e-9
         @test edgelength(Mp, 4Mp, e) ≈ sqrt(e' * Mp * e) / log(2)
+        @test all(v -> SimplexAdapt.rootpower(v, Val(d)) ≈ v^(2 / d), exp.(5 .* randn(rng, 100)))
+        # the bounds of the logarithmic mean decide a threshold test as the edge length would, also at the threshold
+        @test all(1:5000) do _
+            Mp = randspd(rng, d) * exp(2randn(rng))
+            Mq = randspd(rng, d) * exp(2randn(rng))
+            e = @SVector(randn(rng, d))
+            l, L = SimplexAdapt.endlengths(Mp, Mq, e)
+            ℓ, t = edgelength(Mp, Mq, e), exp(2randn(rng))
+            all(s -> ((ℓ > s) <= SimplexAdapt.maybelonger(l, L, s)) && ((ℓ < s) <= SimplexAdapt.maybeshorter(l, L, s)),
+                (t, ℓ, ℓ * (1 + eps()), ℓ * (1 - eps()), l, L, (l + L) / 2, sqrt(l * L)))
+        end
         # quality: 1 for the unit regular simplex, invariant under affine maps with the matching metric
         xs = regularsimplex(d)
         @test quality(xs, SMatrix{d,d}(1.0I)) ≈ 1

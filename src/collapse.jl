@@ -58,7 +58,7 @@ end
 # the edges shorter than ℓt, each once with a simplex containing it, shortest first (Caplan Alg. 3.4, lines 4–8)
 function shortedges!(ws::Workspace, a::Adaptation, ℓt)
     edges = empty!(ws.edges)
-    foreachedge(ws, a) do ℓ, v, w, k
+    foreachedge((l, L) -> maybeshorter(l, L, ℓt), ws, a) do ℓ, v, w, k
         ℓ < ℓt && push!(edges, (ℓ, v, w, k))
     end
     return sort!(edges; alg = QuickSort)

@@ -57,7 +57,9 @@ struct Workspace{d,N,T}
     starquality::Vector{T}
     starnbr::Vector{SVector{N,Int32}}
     slots::Vector{Int32}                         # simplex slots of the star once applied
-    facetkeys::Vector{Tuple{NTuple{d,Int32},Int32,Int32}}   # (vertex set, new simplex or 0, local facet or ∂C entry)
+    facetkeys::Vector{Tuple{NTuple{d,Int32},Int32,Int32}}   # hash table of `connect!`: (vertex set, new simplex or 0,
+                                                            # local facet or ∂C entry)
+    facetmarks::Marks                            # the slots of `facetkeys` in use
     removed::Vector{Int32}                       # vertices removed with C
     tagvolume::Vector{Tuple{Int32,T,T}}          # (cell tag, change of volume, scale)
     surfchange::Vector{T}                        # change of measure per surface
@@ -66,6 +68,7 @@ struct Workspace{d,N,T}
     candidates::Vector{Int32}                    # re-insertion vertices of a swap
     edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (key, v, w, simplex containing (v, w)); key: a length or quality
     rejected::Vector{Tuple{Int32,Int32,Int}}     # (v, w, time) of the edges a pass rejected (see `isrejected`)
+    vtouch::Vector{Int}                          # per vertex, the time of the last change of a simplex containing it
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
     applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
     swapout::Base.RefValue{Bool}                 # the last split or collapse was rejected by a test after which
@@ -76,9 +79,10 @@ end
 function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
-                            Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
-                            Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], Ref(false),
-                            Ref(zero(Int32)), Ref(false), Ref(0))
+                            Marks(), Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)),
+                            zeros(T, length(a.surfaces)), Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[],
+                            Tuple{Int32,Int32,Int}[], zeros(Int, length(a.x)), Ref(false), Ref(zero(Int32)), Ref(false),
+                            Ref(0))
 end
 
 # reject a split or collapse at a test after which Caplan swaps the edge out instead (Alg. 3.4, lines 12–15, 18–21;
@@ -221,15 +225,20 @@ function edgesurfaces!(ws::Workspace{d,N}, a::Adaptation, v, w) where {d,N}
 end
 
 # call f(ℓ, v, w, k) once for every edge (v, w), v < w, with its length ℓ and a simplex k containing it (f must not use
-# ws.ball or ws.vmarks)
-function foreachedge(f::F, ws::Workspace, a::Adaptation) where {F}
+# ws.ball or ws.vmarks), unless possible(l, L) is false for the end point lengths l <= L of the edge: then its length,
+# whose logarithmic mean is the expensive part, is not computed. With since >= 0, only the edges whose two end points
+# were touched after time since (a superset of the edges whose shell changed after it)
+function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation, since = -1) where {F,G}
     for v in eachindex(a.x)
         a.vcell[v] == 0 && continue
+        (since < 0 || ws.vtouch[v] > since) || continue         # only edges touched since then
         reset!(ws.vmarks, length(a.x))
         for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
             (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
             mark!(ws.vmarks, w)
-            f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
+            (since < 0 || ws.vtouch[w] > since) || continue
+            l, L = endlengths(a.M[v], a.M[w], a.x[w] - a.x[v])
+            possible(l, L) && f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
         end
     end
     return nothing
@@ -265,29 +274,65 @@ end
 # ---------------------------------------------------------------------------------------------------------------------
 # Rejections remembered by a pass
 
-"""
-    isrejected(ws, a, n, v, w) -> Bool
-
-Whether the operation on the edge `(v, w)` with the cavity `ws.cavity` was rejected (an entry `(v, w, t)` among the
-first `n` of `ws.rejected`, sorted) and no simplex of the cavity has changed since time `t` (its stamp, see
-CONTRIBUTING.md, "Data layout"). Then it would be rejected again, as long as the acceptance bounds have not widened:
-the evaluation depends only on the simplices of `C`, the coordinates and metrics of their vertices, and the outer
-simplices of `∂C` (Proposition 1 too, see `isunique`), whose replacement stamps the simplex of `C` next to them.
-"""
-function isrejected(ws::Workspace, a::Adaptation, n, v, w)
+# the time of the rejection of the edge (v, w) among the first n entries of `ws.rejected`, sorted; -1 if it has none
+function rejectiontime(ws::Workspace, n, v, w)
     j = searchsortedfirst(view(ws.rejected, 1:n), (v, w, 0))
-    (j <= n && ws.rejected[j][1] == v && ws.rejected[j][2] == w) || return false
-    t = ws.rejected[j][3]
-    return all(k -> a.stamp[k] <= t, ws.cavity)
+    return j <= n && ws.rejected[j][1] == v && ws.rejected[j][2] == w ? ws.rejected[j][3] : -1
 end
+
+"""
+    untouched(ws, v, w, t) -> Bool
+
+Whether the edge `(v, w)`, rejected at time `t >= 0`, provably has an unchanged shell since then, without building
+it: every change of a simplex touches all its vertices (`ws.vtouch`, set with the stamps), so a simplex of the shell
+stamped after `t` would have touched both `v` and `w` after `t`. A simplex removed from the shell does too: `v` and `w`
+stay on the boundary of its cavity, so the outer simplices there, and the new ones, are touched. For that reason the
+edge also still exists. Valid only within a pass that removes no vertices (the split and swap passes): a removed
+vertex lies inside its cavity and is not touched.
+"""
+untouched(ws::Workspace, v, w, t) = t >= 0 && (ws.vtouch[v] <= t || ws.vtouch[w] <= t)
+
+"""
+    isrejected(ws, a, t) -> Bool
+
+Whether an operation on the edge with the cavity `ws.cavity` rejected at time `t` (-1: never, see `rejectiontime`) is
+still rejected: no simplex of the cavity has changed since time `t` (its stamp, see CONTRIBUTING.md, "Data layout").
+Then it would be rejected again, as long as the acceptance bounds have not widened: the evaluation depends only on the
+simplices of `C`, the coordinates and metrics of their vertices, and the outer simplices of `∂C` (Proposition 1 too,
+see `isunique`), whose replacement stamps the simplex of `C` next to them.
+"""
+isrejected(ws::Workspace, a::Adaptation, t) = t >= 0 && all(k -> a.stamp[k] <= t, ws.cavity)
 
 # record that the operation on the edge (v, w) is rejected now
 rejected!(ws::Workspace, a::Adaptation, v, w) = push!(ws.rejected, (Int32(v), Int32(w), a.clock[]))
 
-# keep the rejections recorded after the first n entries, sorted for `isrejected`
+# merge the rejections recorded after the first n (sorted) entries into them, sorted for `rejectiontime`, keeping the
+# latest entry of every edge (edges not listed in an iteration keep their rejection)
 function nextrejected!(ws::Workspace, n)
-    deleteat!(ws.rejected, 1:n)
-    return sort!(ws.rejected; alg = QuickSort)
+    r = ws.rejected
+    m = length(r) - n
+    sort!(view(r, n+1:n+m); alg = QuickSort)
+    for t in n+1:n+m                                 # a copy of the new entries past the end
+        push!(r, r[t])
+    end
+    i, j, l = n, n + 2m, n + m                       # backward merge: slot l is filled next
+    while j > n + m
+        if i >= 1 && r[i] > r[j]
+            r[l] = r[i]
+            i -= 1
+        else
+            r[l] = r[j]
+            j -= 1
+        end
+        l -= 1
+    end
+    resize!(r, n + m)
+    keep = 0
+    for e in r
+        keep > 0 && r[keep][1] == e[1] && r[keep][2] == e[2] && (r[keep] = e; continue)
+        r[keep+=1] = e
+    end
+    return resize!(r, keep)
 end
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -357,28 +402,59 @@ p. 49). Otherwise the star is rejected and counted in `ws.inconsistent`: after P
 valid state, so a nonzero count is a bug, but it must not abort an adaptation.
 """
 function connect!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
-    fs = empty!(ws.facetkeys)
+    # at most N - 1 facets per new simplex and one per facet of ∂C: a table at most half full
+    n = max(1, (N - 1) * length(ws.star) + length(ws.boundary))
+    mask = nextpow(2, 2n) - 1
+    resize!(ws.facetkeys, mask + 1)
+    reset!(ws.facetmarks, mask + 1)
+    pending = 0                                  # facets not matched yet
     for (j, c) in enumerate(ws.star), i in 1:N
-        c[i] == p || push!(fs, (Tuple(facet(c, i)), Int32(j), Int32(i)))
+        c[i] == p && continue
+        r = matchfacet!(ws, Tuple(facet(c, i)), Int32(j), Int32(i), mask)
+        r == 0 && return inconsistent!(ws)
+        pending += r
     end
     for (b, f) in enumerate(ws.boundary)
-        containsp(a, f, p) && push!(fs, (Tuple(facet(a.cells[f.k], f.i)), Int32(0), Int32(b)))
+        containsp(a, f, p) || continue
+        r = matchfacet!(ws, Tuple(facet(a.cells[f.k], f.i)), Int32(0), Int32(b), mask)
+        r == 0 && return inconsistent!(ws)
+        pending += r
     end
-    sort!(fs; alg = QuickSort)                   # each facet of ∂C precedes the new simplex facet it is matched with
-    n = 1
-    while n <= length(fs)
-        key, j, i = fs[n]
-        paired = n < length(fs) && fs[n+1][1] == key && fs[n+1][2] > 0
-        if !paired || (n + 2 <= length(fs) && fs[n+2][1] == key)
-            ws.inconsistent[] += 1
-            return false
+    return pending == 0 ? true : inconsistent!(ws)
+end
+
+inconsistent!(ws::Workspace) = (ws.inconsistent[] += 1; false)
+
+const MATCHED = typemin(Int32)                   # table entry of a facet seen twice
+
+# Enter the facet with vertex set `key` of new simplex j > 0 (local facet i) or of ∂C (j = 0, entry i) into the table;
+# link it if its partner is there. Returns 1 if the facet waits for its partner, -1 if it found it, and 0 if this is
+# a third facet with these vertices or the partner is a second facet of ∂C (see `connect!`).
+function matchfacet!(ws::Workspace, key, j, i, mask)
+    slot = facethash(key) & mask
+    while ismarked(ws.facetmarks, slot + 1)
+        k2, j2, i2 = ws.facetkeys[slot+1]
+        if k2 == key
+            (j2 == MATCHED || (j == 0 && j2 == 0)) && return 0
+            j > 0 && (ws.starnbr[j] = setindex(ws.starnbr[j], j2 == 0 ? i2 : -j2, i))
+            j2 > 0 && (ws.starnbr[j2] = setindex(ws.starnbr[j2], j == 0 ? i : -j, i2))
+            ws.facetkeys[slot+1] = (key, MATCHED, zero(Int32))
+            return -1
         end
-        _, l, m = fs[n+1]
-        ws.starnbr[l] = setindex(ws.starnbr[l], j == 0 ? i : -j, m)
-        j == 0 || (ws.starnbr[j] = setindex(ws.starnbr[j], -l, i))
-        n += 2
+        slot = (slot + 1) & mask
     end
-    return true
+    mark!(ws.facetmarks, slot + 1)
+    ws.facetkeys[slot+1] = (key, j, i)
+    return 1
+end
+
+# multiplicative hash of a sorted vertex set
+function facethash(key)
+    h = 0x811c9dc5
+    for v in key
+        h = (h ⊻ (v % UInt32)) * 0x01000193
+    end
+    return Int(h ⊻ (h >> 15))
 end
 
 # add the change v of the volume of cell tag t
@@ -486,6 +562,19 @@ end
 # ---------------------------------------------------------------------------------------------------------------------
 # Application
 
+# `ws.vtouch` covers every vertex slot (vertices may have been added since the last change seen by this workspace)
+function growvtouch!(ws::Workspace, a::Adaptation)
+    l = length(ws.vtouch)
+    if l < length(a.x)
+        resize!(ws.vtouch, length(a.x))
+        fill!(view(ws.vtouch, l+1:length(a.x)), 0)
+    end
+    return ws
+end
+
+# every vertex of the simplex c, which changed at time t, is touched at t (the ghost vertex is not a slot)
+touch!(ws::Workspace, c, t) = foreach(v -> v == 0 || (ws.vtouch[v] = t), c)
+
 """
     apply!(ws, a, p)
 
@@ -498,6 +587,7 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
     ws.applicable[] == p || error("apply! needs a valid evaluation of the insertion of vertex $p")
     ws.applicable[] = 0
     t = a.clock[] += 1
+    growvtouch!(ws, a)
     # vertices inside C: on no facet of ∂C
     reset!(ws.vmarks, length(a.x))
     for f in ws.boundary, v in deleteat(a.cells[f.k], f.i)
@@ -523,12 +613,14 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
         a.tag[k] = ws.startag[j]
         a.quality[k] = ws.starquality[j]
         a.stamp[k] = t
+        touch!(ws, c, t)
         a.nbr[k] = map(r -> r < 0 ? ws.slots[-r] : ws.boundary[r].o, ws.starnbr[j])
         for r in ws.starnbr[j]
             r > 0 || continue
             f = ws.boundary[r]
             a.nbr[f.o] = setindex(a.nbr[f.o], k, f.m)
             a.stamp[f.o] = t                                        # a neighbor replaced
+            touch!(ws, a.cells[f.o], t)
         end
         isghost(c) || foreach(v -> a.vcell[v] = k, c)
     end
@@ -548,9 +640,11 @@ function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] = 0
     a.x[p], a.M[p], a.detM[p], a.bcell[p] = x, M, det(M), k
     t = a.clock[] += 1
+    growvtouch!(ws, a)
     for l in ball!(ws.ball, ws, a, p)
         isghost(a.cells[l]) || (a.quality[l] = cellquality(a, a.cells[l]))
         a.stamp[l] = t
+        touch!(ws, a.cells[l], t)
     end
     return a
 end

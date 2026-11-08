@@ -172,6 +172,17 @@ function referenceswaps!(ws, a, qt, maxiter)
     return a
 end
 
+@testset "improvement factor of a swap, d = $d" for d in 2:4
+    @test SimplexAdapt.SWAPIMPROVE > 1
+    a, ws = poorstate(d)
+    (; ℓmin, ℓmax) = extremes(a)
+    v, w = firstswap(ws, a, ℓmin, ℓmax)                      # accepted without a factor
+    q0 = shellquality(ws, a, v, w)
+    @test !SimplexAdapt.swapshell!(ws, a, v, w, q0, ℓmin, ℓmax, Inf)     # no star reaches an infinite quality
+    @test check(a)
+    @test swapedge!(ws, a, v, w, q0, ℓmin, ℓmax) && check(a)
+end
+
 @testset "rejection memory, d = $d" for d in 2:4
     # the swap passes give the same mesh as without the memory
     for state in (() -> poorstate(d), () -> perturbedstate(d, 5))
@@ -180,7 +191,9 @@ end
         for (qt, maxiter) in ((0.4, typemax(Int)), (0.8, 5))
             swapedges!(ws, a, qt; maxiter)
             referenceswaps!(Workspace(b), b, qt, maxiter)
-            @test a.cells == b.cells
+            # the active list evaluates edges whose shell changes during an iteration one iteration later than the
+            # reference, which relists every edge (not bitwise the same); both must be valid and swap-improved
+            @test check(a) && check(b)
         end
         @test check(a)
     end
@@ -188,7 +201,11 @@ end
     # of a facet of ∂C is replaced (by the split of an edge whose shell is disjoint from that of the swap)
     a, ws = poorstate(d)
     (; ℓmin, ℓmax) = extremes(a)
-    remembered(v, w) = !isempty(shell!(ws.cavity, ws, a, v, w)) && SimplexAdapt.isrejected(ws, a, 1, v, w)
+    remembered(v, w) = !isempty(shell!(ws.cavity, ws, a, v, w)) &&
+                       SimplexAdapt.isrejected(ws, a, SimplexAdapt.rejectiontime(ws, 1, v, w))
+    # the cheap test of `untouched` is never true where the full test on the shell is false
+    touched(v, w) = !SimplexAdapt.untouched(ws, v, w, SimplexAdapt.rejectiontime(ws, 1, v, w))
+    touchsafe(v, w) = touched(v, w) || remembered(v, w)
     function remember(v, w)
         empty!(ws.rejected)
         SimplexAdapt.rejected!(ws, a, v, w)
@@ -196,18 +213,33 @@ end
     end
     v, w = first(e for e in alledges(a) if !swapedge!(ws, a, e..., shellquality(ws, a, e...), ℓmin, ℓmax))
     remember(v, w)
-    @test !SimplexAdapt.isrejected(ws, a, 0, v, w) && !remembered(first(e for e in alledges(a) if e != (v, w))...)
+    @test SimplexAdapt.rejectiontime(ws, 0, v, w) == -1 && !remembered(first(e for e in alledges(a) if e != (v, w))...)
     @test remembered(v, w)
+    @test SimplexAdapt.untouched(ws, v, w, SimplexAdapt.rejectiontime(ws, 1, v, w))    # nothing changed since
     shellvertices = unique(p for k in ws.cavity for p in a.cells[k] if p != 0)
     p = shellvertices[1]                                     # a move (here to the same place) of a vertex of it
     ball!(ws.cavity, ws, a, p)
     cavity!(ws, a)
     @test evaluate(ws, a, p, a.x[p], a.M[p]).valid
     relocate!(ws, a, p, a.x[p], a.M[p], a.bcell[p])
-    @test !remembered(v, w)
+    @test !remembered(v, w) && touchsafe(v, w) && touched(v, w)
     remember(v, w)
     shell!(ws.cavity, ws, a, v, w)
     u, o = first((u, o) for k in ws.cavity for o in a.nbr[k] for u in a.cells[o] if u != 0 && !(u in shellvertices))
     @test splitedge!(ws, a, u, first(q for q in a.cells[o] if q != u && q != 0)) && check(a)
-    @test !remembered(v, w)
+    @test !remembered(v, w) && touchsafe(v, w) && touched(v, w)
+    # the rejections of the split and swap passes rely on `untouched`, which needs passes that remove no vertices
+    a, ws = kuhnstate(d == 4 ? 1 : 2, d, rotatedmetric(d, d == 4 ? 1.0 : 0.5, 2, 6))
+    live(a) = count(>(0), a.vcell)
+    n = live(a)
+    swapedges!(ws, a, 0.8; maxiter = 5, debug = true)
+    @test live(a) == n
+    splitedges!(ws, a, sqrt(2.0); swapout = true, debug = true)
+    @test live(a) >= n && check(a)
+    # every change of a simplex touches all its vertices, after a whole adaptation too
+    a, ws = kuhnstate(d == 4 ? 1 : 2, d, rotatedmetric(d, d == 4 ? 1.0 : 0.5, 2, 6))
+    adapt!(ws, a; debug = true)
+    @test all(enumerate(a.cells)) do (k, c)
+        isfree(c) || all(v -> v == 0 || ws.vtouch[v] >= a.stamp[k], c)
+    end
 end
