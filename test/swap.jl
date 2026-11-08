@@ -188,7 +188,10 @@ end
     # of a facet of ∂C is replaced (by the split of an edge whose shell is disjoint from that of the swap)
     a, ws = poorstate(d)
     (; ℓmin, ℓmax) = extremes(a)
-    remembered(v, w) = !isempty(shell!(ws.cavity, ws, a, v, w)) && SimplexAdapt.isrejected(ws, a, 1, v, w)
+    remembered(v, w) = !isempty(shell!(ws.cavity, ws, a, v, w)) &&
+                       SimplexAdapt.isrejected(ws, a, SimplexAdapt.rejectiontime(ws, 1, v, w))
+    # the cheap test of `untouched` is never true where the full test on the shell is false
+    touchsafe(v, w) = (t = SimplexAdapt.rejectiontime(ws, 1, v, w); !SimplexAdapt.untouched(ws, v, w, t) || remembered(v, w))
     function remember(v, w)
         empty!(ws.rejected)
         SimplexAdapt.rejected!(ws, a, v, w)
@@ -196,18 +199,25 @@ end
     end
     v, w = first(e for e in alledges(a) if !swapedge!(ws, a, e..., shellquality(ws, a, e...), ℓmin, ℓmax))
     remember(v, w)
-    @test !SimplexAdapt.isrejected(ws, a, 0, v, w) && !remembered(first(e for e in alledges(a) if e != (v, w))...)
+    @test SimplexAdapt.rejectiontime(ws, 0, v, w) == -1 && !remembered(first(e for e in alledges(a) if e != (v, w))...)
     @test remembered(v, w)
+    @test SimplexAdapt.untouched(ws, v, w, SimplexAdapt.rejectiontime(ws, 1, v, w))    # nothing changed since
     shellvertices = unique(p for k in ws.cavity for p in a.cells[k] if p != 0)
     p = shellvertices[1]                                     # a move (here to the same place) of a vertex of it
     ball!(ws.cavity, ws, a, p)
     cavity!(ws, a)
     @test evaluate(ws, a, p, a.x[p], a.M[p]).valid
     relocate!(ws, a, p, a.x[p], a.M[p], a.bcell[p])
-    @test !remembered(v, w)
+    @test !remembered(v, w) && touchsafe(v, w) && !SimplexAdapt.untouched(ws, v, w, SimplexAdapt.rejectiontime(ws, 1, v, w))
     remember(v, w)
     shell!(ws.cavity, ws, a, v, w)
     u, o = first((u, o) for k in ws.cavity for o in a.nbr[k] for u in a.cells[o] if u != 0 && !(u in shellvertices))
     @test splitedge!(ws, a, u, first(q for q in a.cells[o] if q != u && q != 0)) && check(a)
-    @test !remembered(v, w)
+    @test !remembered(v, w) && touchsafe(v, w) && !SimplexAdapt.untouched(ws, v, w, SimplexAdapt.rejectiontime(ws, 1, v, w))
+    # every change of a simplex touches all its vertices, after a whole adaptation too
+    a, ws = kuhnstate(d == 4 ? 1 : 2, d, rotatedmetric(d, d == 4 ? 1.0 : 0.5, 2, 6))
+    adapt!(ws, a; debug = true)
+    @test all(enumerate(a.cells)) do (k, c)
+        isfree(c) || all(v -> v == 0 || ws.vtouch[v] >= a.stamp[k], c)
+    end
 end

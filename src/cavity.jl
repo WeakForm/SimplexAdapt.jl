@@ -66,6 +66,7 @@ struct Workspace{d,N,T}
     candidates::Vector{Int32}                    # re-insertion vertices of a swap
     edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (key, v, w, simplex containing (v, w)); key: a length or quality
     rejected::Vector{Tuple{Int32,Int32,Int}}     # (v, w, time) of the edges a pass rejected (see `isrejected`)
+    vtouch::Vector{Int}                          # per vertex, the time of the last change of a simplex containing it
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
     applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
     swapout::Base.RefValue{Bool}                 # the last split or collapse was rejected by a test after which
@@ -77,7 +78,7 @@ function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
-                            Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], Ref(false),
+                            Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], zeros(Int, length(a.x)), Ref(false),
                             Ref(zero(Int32)), Ref(false), Ref(0))
 end
 
@@ -267,21 +268,32 @@ end
 # ---------------------------------------------------------------------------------------------------------------------
 # Rejections remembered by a pass
 
-"""
-    isrejected(ws, a, n, v, w) -> Bool
-
-Whether the operation on the edge `(v, w)` with the cavity `ws.cavity` was rejected (an entry `(v, w, t)` among the
-first `n` of `ws.rejected`, sorted) and no simplex of the cavity has changed since time `t` (its stamp, see
-CONTRIBUTING.md, "Data layout"). Then it would be rejected again, as long as the acceptance bounds have not widened:
-the evaluation depends only on the simplices of `C`, the coordinates and metrics of their vertices, and the outer
-simplices of `∂C` (Proposition 1 too, see `isunique`), whose replacement stamps the simplex of `C` next to them.
-"""
-function isrejected(ws::Workspace, a::Adaptation, n, v, w)
+# the time of the rejection of the edge (v, w) among the first n entries of `ws.rejected`, sorted; -1 if it has none
+function rejectiontime(ws::Workspace, n, v, w)
     j = searchsortedfirst(view(ws.rejected, 1:n), (v, w, 0))
-    (j <= n && ws.rejected[j][1] == v && ws.rejected[j][2] == w) || return false
-    t = ws.rejected[j][3]
-    return all(k -> a.stamp[k] <= t, ws.cavity)
+    return j <= n && ws.rejected[j][1] == v && ws.rejected[j][2] == w ? ws.rejected[j][3] : -1
 end
+
+"""
+    untouched(ws, v, w, t) -> Bool
+
+Whether the edge `(v, w)`, rejected at time `t >= 0`, provably has an unchanged shell since then, without building
+it: every change of a simplex touches all its vertices (`ws.vtouch`, set with the stamps), so a simplex of the shell
+stamped after `t` would have touched both `v` and `w` after `t`. The edge also still exists: only a change at both
+ends removes it.
+"""
+untouched(ws::Workspace, v, w, t) = t >= 0 && (ws.vtouch[v] <= t || ws.vtouch[w] <= t)
+
+"""
+    isrejected(ws, a, t) -> Bool
+
+Whether an operation on the edge with the cavity `ws.cavity` rejected at time `t` (-1: never, see `rejectiontime`) is
+still rejected: no simplex of the cavity has changed since time `t` (its stamp, see CONTRIBUTING.md, "Data layout").
+Then it would be rejected again, as long as the acceptance bounds have not widened: the evaluation depends only on the
+simplices of `C`, the coordinates and metrics of their vertices, and the outer simplices of `∂C` (Proposition 1 too,
+see `isunique`), whose replacement stamps the simplex of `C` next to them.
+"""
+isrejected(ws::Workspace, a::Adaptation, t) = t >= 0 && all(k -> a.stamp[k] <= t, ws.cavity)
 
 # record that the operation on the edge (v, w) is rejected now
 rejected!(ws::Workspace, a::Adaptation, v, w) = push!(ws.rejected, (Int32(v), Int32(w), a.clock[]))
@@ -488,6 +500,19 @@ end
 # ---------------------------------------------------------------------------------------------------------------------
 # Application
 
+# `ws.vtouch` covers every vertex slot (vertices may have been added since the last change seen by this workspace)
+function growvtouch!(ws::Workspace, a::Adaptation)
+    l = length(ws.vtouch)
+    if l < length(a.x)
+        resize!(ws.vtouch, length(a.x))
+        fill!(view(ws.vtouch, l+1:length(a.x)), 0)
+    end
+    return ws
+end
+
+# every vertex of the simplex c, which changed at time t, is touched at t (the ghost vertex is not a slot)
+touch!(ws::Workspace, c, t) = foreach(v -> v == 0 || (ws.vtouch[v] = t), c)
+
 """
     apply!(ws, a, p)
 
@@ -500,6 +525,7 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
     ws.applicable[] == p || error("apply! needs a valid evaluation of the insertion of vertex $p")
     ws.applicable[] = 0
     t = a.clock[] += 1
+    growvtouch!(ws, a)
     # vertices inside C: on no facet of ∂C
     reset!(ws.vmarks, length(a.x))
     for f in ws.boundary, v in deleteat(a.cells[f.k], f.i)
@@ -525,12 +551,14 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
         a.tag[k] = ws.startag[j]
         a.quality[k] = ws.starquality[j]
         a.stamp[k] = t
+        touch!(ws, c, t)
         a.nbr[k] = map(r -> r < 0 ? ws.slots[-r] : ws.boundary[r].o, ws.starnbr[j])
         for r in ws.starnbr[j]
             r > 0 || continue
             f = ws.boundary[r]
             a.nbr[f.o] = setindex(a.nbr[f.o], k, f.m)
             a.stamp[f.o] = t                                        # a neighbor replaced
+            touch!(ws, a.cells[f.o], t)
         end
         isghost(c) || foreach(v -> a.vcell[v] = k, c)
     end
@@ -550,9 +578,11 @@ function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] = 0
     a.x[p], a.M[p], a.detM[p], a.bcell[p] = x, M, det(M), k
     t = a.clock[] += 1
+    growvtouch!(ws, a)
     for l in ball!(ws.ball, ws, a, p)
         isghost(a.cells[l]) || (a.quality[l] = cellquality(a, a.cells[l]))
         a.stamp[l] = t
+        touch!(ws, a.cells[l], t)
     end
     return a
 end

@@ -85,6 +85,7 @@ evaluated again until it changes (see `isrejected`). With `debug`, the state is 
 function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(Int), debug = false) where {d,N,T}
     total = 0
     empty!(ws.rejected)
+    growvtouch!(ws, a)
     ℓmin, ℓmax, extreme = T(Inf), zero(T), true
     for _ in 1:maxiter
         # (Caplan Alg. 3.3, lines 1–2), O(n): a swap removes only its edge and creates edges within the range, so the
@@ -92,10 +93,15 @@ function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(I
         extreme && ((; ℓmin, ℓmax) = extremes(a))
         n, old, extreme = 0, length(ws.rejected), false
         for (_, v, w, k) in badedges!(ws, a, qt)
+            # a shell unchanged since its swap was rejected: q0 is the same and the length range only narrows
+            t = rejectiontime(ws, old, v, w)
+            if untouched(ws, v, w, t)                               # no shell to build
+                rejected!(ws, a, v, w)
+                continue
+            end
             # earlier swaps may have removed the edge (empty shell) or changed its shell
             isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
-            # a shell unchanged since its swap was rejected: q0 is the same and the length range only narrows
-            if isrejected(ws, a, old, v, w)
+            if isrejected(ws, a, t)
                 rejected!(ws, a, v, w)
                 continue
             end

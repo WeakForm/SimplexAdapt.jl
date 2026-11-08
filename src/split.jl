@@ -86,6 +86,7 @@ function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? 
     qlimit = min(e.qmin, T(qmin))                                    # (Caplan Alg. 3.5, line 4)
     splits, swaps = 0, 0
     empty!(ws.rejected)
+    growvtouch!(ws, a)
     while true
         n, old = 0, length(ws.rejected)
         # a split or swap of (v, w) removes that edge and keeps all other edges: the other entries stay valid (the new
@@ -93,8 +94,13 @@ function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? 
         for (ℓ, v, w, k) in longedges!(ws, a, ℓt)
             # the split and swap of an edge have bounds fixed for the pass: rejected on an unchanged shell, they are
             # rejected again
+            t = rejectiontime(ws, old, v, w)
+            if untouched(ws, v, w, t)                                # no shell to build
+                rejected!(ws, a, v, w)
+                continue
+            end
             isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
-            if isrejected(ws, a, old, v, w)
+            if isrejected(ws, a, t)
                 rejected!(ws, a, v, w)
                 continue
             end
