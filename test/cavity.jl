@@ -168,3 +168,28 @@ end
         @test check(a)
     end
 end
+
+@testset "matching the facets of a star, d = $d" for d in 2:4
+    a, ws = kuhnstate(1, d)
+    empty!(ws.starnbr)
+    append!(ws.starnbr, fill(zero(eltype(ws.starnbr)), 2))
+    resize!(ws.facetkeys, 8)
+    key(k) = ntuple(i -> Int32(k + i), d)
+    match!(k, j, i) = SimplexAdapt.matchfacet!(ws, key(k), Int32(j), Int32(i), 7)
+    new!() = SimplexAdapt.reset!(ws.facetmarks, 8)
+    new!()
+    # the new simplex 1 with a facet of ∂C, in either order, and two new simplices with each other
+    @test match!(1, 1, 1) == 1 && match!(1, 0, 5) == -1 && ws.starnbr[1][1] == 5
+    @test match!(2, 0, 7) == 1 && match!(2, 2, 2) == -1 && ws.starnbr[2][2] == 7
+    @test match!(3, 1, 2) == 1 && match!(3, 2, 1) == -1 && ws.starnbr[1][2] == -2 && ws.starnbr[2][1] == -1
+    # a third facet with these vertices, and two facets of ∂C
+    @test match!(3, 2, 1) == 0
+    new!()
+    @test match!(1, 0, 1) == 1 && match!(1, 0, 2) == 0
+    # many keys in a full table (collisions are probed)
+    new!()
+    @test all(k -> match!(k, 1, 1) == 1, 1:8)
+    @test all(k -> match!(k, 2, 1) == -1, 1:8)
+    k1 = key(1)
+    @test (@allocated SimplexAdapt.matchfacet!(ws, k1, Int32(2), Int32(1), 7)) == 0
+end

@@ -57,7 +57,9 @@ struct Workspace{d,N,T}
     starquality::Vector{T}
     starnbr::Vector{SVector{N,Int32}}
     slots::Vector{Int32}                         # simplex slots of the star once applied
-    facetkeys::Vector{Tuple{NTuple{d,Int32},Int32,Int32}}   # (vertex set, new simplex or 0, local facet or ∂C entry)
+    facetkeys::Vector{Tuple{NTuple{d,Int32},Int32,Int32}}   # hash table of `connect!`: (vertex set, new simplex or 0,
+                                                            # local facet or ∂C entry)
+    facetmarks::Marks                            # the slots of `facetkeys` in use
     removed::Vector{Int32}                       # vertices removed with C
     tagvolume::Vector{Tuple{Int32,T,T}}          # (cell tag, change of volume, scale)
     surfchange::Vector{T}                        # change of measure per surface
@@ -77,7 +79,7 @@ end
 function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
-                            Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
+                            Marks(), Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)), zeros(T, length(a.surfaces)),
                             Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[], Tuple{Int32,Int32,Int}[], zeros(Int, length(a.x)), Ref(false),
                             Ref(zero(Int32)), Ref(false), Ref(0))
 end
@@ -371,28 +373,59 @@ p. 49). Otherwise the star is rejected and counted in `ws.inconsistent`: after P
 valid state, so a nonzero count is a bug, but it must not abort an adaptation.
 """
 function connect!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
-    fs = empty!(ws.facetkeys)
+    # at most N - 1 facets per new simplex and one per facet of ∂C: a table at most half full
+    n = max(1, (N - 1) * length(ws.star) + length(ws.boundary))
+    mask = nextpow(2, 2n) - 1
+    resize!(ws.facetkeys, mask + 1)
+    reset!(ws.facetmarks, mask + 1)
+    pending = 0                                  # facets not matched yet
     for (j, c) in enumerate(ws.star), i in 1:N
-        c[i] == p || push!(fs, (Tuple(facet(c, i)), Int32(j), Int32(i)))
+        c[i] == p && continue
+        r = matchfacet!(ws, Tuple(facet(c, i)), Int32(j), Int32(i), mask)
+        r == 0 && return inconsistent!(ws)
+        pending += r
     end
     for (b, f) in enumerate(ws.boundary)
-        containsp(a, f, p) && push!(fs, (Tuple(facet(a.cells[f.k], f.i)), Int32(0), Int32(b)))
+        containsp(a, f, p) || continue
+        r = matchfacet!(ws, Tuple(facet(a.cells[f.k], f.i)), Int32(0), Int32(b), mask)
+        r == 0 && return inconsistent!(ws)
+        pending += r
     end
-    sort!(fs; alg = QuickSort)                   # each facet of ∂C precedes the new simplex facet it is matched with
-    n = 1
-    while n <= length(fs)
-        key, j, i = fs[n]
-        paired = n < length(fs) && fs[n+1][1] == key && fs[n+1][2] > 0
-        if !paired || (n + 2 <= length(fs) && fs[n+2][1] == key)
-            ws.inconsistent[] += 1
-            return false
+    return pending == 0 ? true : inconsistent!(ws)
+end
+
+inconsistent!(ws::Workspace) = (ws.inconsistent[] += 1; false)
+
+const MATCHED = typemin(Int32)                   # table entry of a facet seen twice
+
+# Enter the facet with vertex set `key` of new simplex j > 0 (local facet i) or of ∂C (j = 0, entry i) into the table;
+# link it if its partner is there. Returns 1 if the facet waits for its partner, -1 if it found it, and 0 if this is
+# a third facet with these vertices or the partner is a second facet of ∂C (see `connect!`).
+function matchfacet!(ws::Workspace, key, j, i, mask)
+    slot = facethash(key) & mask
+    while ismarked(ws.facetmarks, slot + 1)
+        k2, j2, i2 = ws.facetkeys[slot+1]
+        if k2 == key
+            (j2 == MATCHED || (j == 0 && j2 == 0)) && return 0
+            j > 0 && (ws.starnbr[j] = setindex(ws.starnbr[j], j2 == 0 ? i2 : -j2, i))
+            j2 > 0 && (ws.starnbr[j2] = setindex(ws.starnbr[j2], j == 0 ? i : -j, i2))
+            ws.facetkeys[slot+1] = (key, MATCHED, zero(Int32))
+            return -1
         end
-        _, l, m = fs[n+1]
-        ws.starnbr[l] = setindex(ws.starnbr[l], j == 0 ? i : -j, m)
-        j == 0 || (ws.starnbr[j] = setindex(ws.starnbr[j], -l, i))
-        n += 2
+        slot = (slot + 1) & mask
     end
-    return true
+    mark!(ws.facetmarks, slot + 1)
+    ws.facetkeys[slot+1] = (key, j, i)
+    return 1
+end
+
+# multiplicative hash of a sorted vertex set
+function facethash(key)
+    h = 0x811c9dc5
+    for v in key
+        h = (h ⊻ (v % UInt32)) * 0x01000193
+    end
+    return Int(h ⊻ (h >> 15))
 end
 
 # add the change v of the volume of cell tag t
