@@ -326,7 +326,7 @@ function main()
         corner = [minimum(norm(p - SA[s, 0.0]) for p in x) for s in (-1.0, 1.0)]
         say2(@sprintf("corners: nearest vertex to (-1,0) at %.2e, to (1,0) at %.2e; sagitta of an original facet %.2e",
                       corner[1], corner[2], 1 - cos(π / Ncyl / 2)))
-        say2(@sprintf("polygon: %d facets, %d of %d original tags; vertex radius in [%.6f, %.6f]; midpoint deviation %.2e",
+        say2(@sprintf("polygon: %d facets, %d of %d tags; vertex radius in [%.6f, %.6f]; midpoint deviation %.2e",
                       length(cyl), length(ids), Ncyl, minimum(rr), maximum(rr), sag))
         st = [stretch(x, c) for c in cells]
         say2(@sprintf("element stretch (longest edge / height): max %.1f, 99%% %.1f, 90%% %.1f, median %.1f",
