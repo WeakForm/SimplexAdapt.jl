@@ -53,14 +53,15 @@ end
 
 # the edges of the simplices of quality at most qt, each once as (q, v, w, k) with the worst quality q of those
 # simplices (that of its shell) and one of them, k, worst first: the candidates of Caplan Alg. 3.2 (lines 2–6) without
-# visiting every edge
-function badedges!(ws::Workspace{d,N}, a::Adaptation, qt) where {d,N}
+# visiting every edge; with since >= 0, only the edges whose two end points were touched after that time
+function badedges!(ws::Workspace{d,N}, a::Adaptation, qt, since = -1) where {d,N}
     edges = empty!(ws.edges)
     for (k, c) in enumerate(a.cells)
         (isfree(c) || isghost(c)) && continue
         q = a.quality[k]
         q > qt && continue
         for j in 2:N, i in 1:j-1
+            (since < 0 || (ws.vtouch[c[i]] > since && ws.vtouch[c[j]] > since)) || continue
             push!(edges, (q, minmax(c[i], c[j])..., Int32(k)))
         end
     end
@@ -80,19 +81,22 @@ Swap the edges whose shell has a simplex of quality at most `qt`, each with the 
 (see `swapedge!`; Caplan Alg. 3.2), those of the worst simplices first, until an iteration swaps nothing or for
 `maxiter` iterations (Caplan p. 53: until no change for `qt = 0.4`, five iterations for `qt = 0.8`). The edge length
 range of the mesh is taken at the start of every iteration and never widens, so a shell whose swap was rejected is not
-evaluated again until it changes (see `isrejected`). With `debug`, the state is checked after every swap.
+evaluated again until it changes (see `isrejected`). After the first iteration, only the edges touched since the
+previous iteration began are listed, so an edge whose shell changes during an iteration waits for the next one. With
+`debug`, the state is checked after every swap.
 """
 function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(Int), debug = false) where {d,N,T}
     total = 0
     empty!(ws.rejected)
     growvtouch!(ws, a)
     ℓmin, ℓmax, extreme = T(Inf), zero(T), true
+    since, iteration = -1, a.clock[]
     for _ in 1:maxiter
         # (Caplan Alg. 3.3, lines 1–2), O(n): a swap removes only its edge and creates edges within the range, so the
         # range changes only if a swap removed an edge of extreme length
         extreme && ((; ℓmin, ℓmax) = extremes(a))
         n, old, extreme = 0, length(ws.rejected), false
-        for (_, v, w, k) in badedges!(ws, a, qt)
+        for (_, v, w, k) in badedges!(ws, a, qt, since)
             # a shell unchanged since its swap was rejected: q0 is the same and the length range only narrows
             t = rejectiontime(ws, old, v, w)
             if untouched(ws, v, w, t)                               # no shell to build
@@ -119,6 +123,7 @@ function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(I
         nextrejected!(ws, old)
         total += n
         n == 0 && break
+        since, iteration = iteration, a.clock[]
     end
     return total
 end

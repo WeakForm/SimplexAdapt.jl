@@ -226,14 +226,17 @@ end
 
 # call f(ℓ, v, w, k) once for every edge (v, w), v < w, with its length ℓ and a simplex k containing it (f must not use
 # ws.ball or ws.vmarks), unless possible(l, L) is false for the end point lengths l <= L of the edge: then its length,
-# whose logarithmic mean is the expensive part, is not computed
-function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation) where {F,G}
+# whose logarithmic mean is the expensive part, is not computed. With since >= 0, only the edges whose two end points
+# were touched after time since (a superset of the edges whose shell changed after it)
+function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation, since = -1) where {F,G}
     for v in eachindex(a.x)
         a.vcell[v] == 0 && continue
+        (since < 0 || ws.vtouch[v] > since) || continue         # only edges touched since then
         reset!(ws.vmarks, length(a.x))
         for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
             (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
             mark!(ws.vmarks, w)
+            (since < 0 || ws.vtouch[w] > since) || continue
             l, L = endlengths(a.M[v], a.M[w], a.x[w] - a.x[v])
             possible(l, L) && f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
         end
@@ -303,10 +306,33 @@ isrejected(ws::Workspace, a::Adaptation, t) = t >= 0 && all(k -> a.stamp[k] <= t
 # record that the operation on the edge (v, w) is rejected now
 rejected!(ws::Workspace, a::Adaptation, v, w) = push!(ws.rejected, (Int32(v), Int32(w), a.clock[]))
 
-# keep the rejections recorded after the first n entries, sorted for `isrejected`
+# merge the rejections recorded after the first n (sorted) entries into them, sorted for `rejectiontime`, keeping the
+# latest entry of every edge (edges not listed in an iteration keep their rejection)
 function nextrejected!(ws::Workspace, n)
-    deleteat!(ws.rejected, 1:n)
-    return sort!(ws.rejected; alg = QuickSort)
+    r = ws.rejected
+    m = length(r) - n
+    sort!(view(r, n+1:n+m); alg = QuickSort)
+    for t in n+1:n+m                                 # a copy of the new entries past the end
+        push!(r, r[t])
+    end
+    i, j, l = n, n + 2m, n + m                       # backward merge: slot l is filled next
+    while j > n + m
+        if i >= 1 && r[i] > r[j]
+            r[l] = r[i]
+            i -= 1
+        else
+            r[l] = r[j]
+            j -= 1
+        end
+        l -= 1
+    end
+    resize!(r, n + m)
+    keep = 0
+    for e in r
+        keep > 0 && r[keep][1] == e[1] && r[keep][2] == e[2] && (r[keep] = e; continue)
+        r[keep+=1] = e
+    end
+    return resize!(r, keep)
 end
 
 # ---------------------------------------------------------------------------------------------------------------------

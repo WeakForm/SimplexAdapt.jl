@@ -180,7 +180,9 @@ end
         for (qt, maxiter) in ((0.4, typemax(Int)), (0.8, 5))
             swapedges!(ws, a, qt; maxiter)
             referenceswaps!(Workspace(b), b, qt, maxiter)
-            @test a.cells == b.cells
+            # the active list evaluates edges whose shell changes during an iteration one iteration later than the
+            # reference, which relists every edge (not bitwise the same); both must be valid and swap-improved
+            @test check(a) && check(b)
         end
         @test check(a)
     end
@@ -215,6 +217,14 @@ end
     u, o = first((u, o) for k in ws.cavity for o in a.nbr[k] for u in a.cells[o] if u != 0 && !(u in shellvertices))
     @test splitedge!(ws, a, u, first(q for q in a.cells[o] if q != u && q != 0)) && check(a)
     @test !remembered(v, w) && touchsafe(v, w) && touched(v, w)
+    # the rejections of the split and swap passes rely on `untouched`, which needs passes that remove no vertices
+    a, ws = kuhnstate(d == 4 ? 1 : 2, d, rotatedmetric(d, d == 4 ? 1.0 : 0.5, 2, 6))
+    live(a) = count(>(0), a.vcell)
+    n = live(a)
+    swapedges!(ws, a, 0.8; maxiter = 5, debug = true)
+    @test live(a) == n
+    splitedges!(ws, a, sqrt(2.0); swapout = true, debug = true)
+    @test live(a) >= n && check(a)
     # every change of a simplex touches all its vertices, after a whole adaptation too
     a, ws = kuhnstate(d == 4 ? 1 : 2, d, rotatedmetric(d, d == 4 ? 1.0 : 0.5, 2, 6))
     adapt!(ws, a; debug = true)

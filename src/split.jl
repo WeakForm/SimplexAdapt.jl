@@ -59,10 +59,11 @@ function extremes(a::Adaptation{d,N,T}) where {d,N,T}
     return (; ℓmin, ℓmax, qmin)
 end
 
-# the edges longer than ℓt, each with a simplex containing it, longest first (Caplan Alg. 3.5, lines 7–12)
-function longedges!(ws::Workspace, a::Adaptation, ℓt)
+# the edges longer than ℓt, each with a simplex containing it, longest first (Caplan Alg. 3.5, lines 7–12); with
+# since >= 0, only those touched after that time (see `foreachedge`)
+function longedges!(ws::Workspace, a::Adaptation, ℓt, since = -1)
     edges = empty!(ws.edges)
-    foreachedge((l, L) -> maybelonger(l, L, ℓt), ws, a) do ℓ, v, w, k
+    foreachedge((l, L) -> maybelonger(l, L, ℓt), ws, a, since) do ℓ, v, w, k
         ℓ > ℓt && push!(edges, (ℓ, v, w, k))
     end
     return sort!(edges; alg = QuickSort, rev = true)
@@ -78,7 +79,9 @@ simplices of a quality below the worst one of the mesh or `qmin`, whichever is l
 limited by the DOF control factor `fdof` (Caplan p. 53–54). With `swapout`, an edge whose split is rejected for a
 short edge is swapped instead (see `swapedge!`), with the worst quality and the edge length range of the mesh at the
 start as bounds. An edge whose split (and swap) was rejected is not evaluated again until its shell changes (see
-`isrejected`). With `debug`, the state is checked after every split and swap.
+`isrejected`); after the first iteration, only the edges touched since the previous iteration began are listed, so
+an edge whose shell changes during an iteration waits for the next one. With `debug`, the state is checked after every
+split and swap.
 """
 function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sqrt(T(2)) : T(Inf), qmin = T(Inf),
                      swapout = false, debug = false) where {d,N,T}
@@ -87,11 +90,12 @@ function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? 
     splits, swaps = 0, 0
     empty!(ws.rejected)
     growvtouch!(ws, a)
+    since, iteration = -1, a.clock[]                                 # the changes since the iteration before the last
     while true
         n, old = 0, length(ws.rejected)
         # a split or swap of (v, w) removes that edge and keeps all other edges: the other entries stay valid (the new
         # edges wait for the next pass)
-        for (ℓ, v, w, k) in longedges!(ws, a, ℓt)
+        for (ℓ, v, w, k) in longedges!(ws, a, ℓt, since)
             # the split and swap of an edge have bounds fixed for the pass: rejected on an unchanged shell, they are
             # rejected again
             t = rejectiontime(ws, old, v, w)
@@ -122,5 +126,6 @@ function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? 
         nextrejected!(ws, old)
         splits += n
         n == 0 && return (splits, swaps)
+        since, iteration = iteration, a.clock[]
     end
 end
