@@ -26,7 +26,8 @@ end
 
 function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax) where {d,N,T}
     cavity!(ws, a)
-    surfaces = edgesurfaces!(ws, a, v, w)
+    # a shell of one cell tag without ghosts has no boundary or interface facets: its edge lies on no surface
+    surfaces = ws.uniform[] ? empty!(ws.set) : edgesurfaces!(ws, a, v, w)
     length(surfaces) >= d - 1 && return false                      # no swap along a geometry Edge (Caplan p. 51)
     candidates = empty!(ws.candidates)                              # every vertex of N(C) once
     reset!(ws.vmarks, length(a.x))
