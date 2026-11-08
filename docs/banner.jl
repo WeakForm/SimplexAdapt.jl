@@ -326,7 +326,7 @@ function main()
         corner = [minimum(norm(p - SA[s, 0.0]) for p in x) for s in (-1.0, 1.0)]
         say2(@sprintf("corners: nearest vertex to (-1,0) at %.2e, to (1,0) at %.2e; sagitta of an original facet %.2e",
                       corner[1], corner[2], 1 - cos(π / Ncyl / 2)))
-        say2(@sprintf("polygon: %d facets carrying %d of %d original tags; vertex radius in [%.6f, %.6f]; midpoint deviation %.2e",
+        say2(@sprintf("polygon: %d facets, %d of %d original tags; vertex radius in [%.6f, %.6f]; midpoint deviation %.2e",
                       length(cyl), length(ids), Ncyl, minimum(rr), maximum(rr), sag))
         st = [stretch(x, c) for c in cells]
         say2(@sprintf("element stretch (longest edge / height): max %.1f, 99%% %.1f, 90%% %.1f, median %.1f",
@@ -357,7 +357,7 @@ function main()
         ρ2fit = c0 + c1 * xshock
         raw = [ρs[k] for k in eachindex(xs) if xshock + 0.05 <= xs[k] <= xshock + 0.12]
         ρ2 = ρ2fit
-        say2(@sprintf("stagnation line: fit on x in [%.2f, %.2f], extrapolated ρ2 = %.4f (mean 0.05-0.12 behind the crossing: %.4f)",
+        say2(@sprintf("stagnation line: fit on x in [%.2f, %.2f], extrapolated ρ2 = %.4f (mean 0.05-0.12 behind: %.4f)",
                       xshock + 0.25, -R0 - 0.1, ρ2fit, sum(raw) / max(length(raw), 1)))
         say2(@sprintf("Rankine-Hugoniot ρ2/ρ1 at M = %.3f: %.4f  (error of the extrapolated value %.2f%%)",
                       Ma, gfac, 100 * (ρ2 - gfac) / gfac))
@@ -370,7 +370,7 @@ function main()
         emin = argmin(ρ)
         say2(@sprintf("density: min %.4f at (%.2f, %.2f), max %.4f; cells at the floors in the final state: %d",
                       minimum(ρ), (sum(x[cells[emin]]) / 3)..., maximum(ρ), count(<=(1.001e-3), ρ)))
-        say2(@sprintf("shock on the stagnation line at x = %.3f; standoff/radius = %.3f; Billig's correlation (unverified) %.3f",
+        say2(@sprintf("shock on the axis at x = %.3f; standoff/radius = %.3f; Billig's correlation (unverified) %.3f",
                       xshock, standoff, δbillig))
         writedlm(joinpath(OUT, "stagnation_line.txt"), [xs ρs])
         # isentropic stagnation density behind the normal shock
