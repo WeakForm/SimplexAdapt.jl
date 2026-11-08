@@ -172,6 +172,17 @@ function referenceswaps!(ws, a, qt, maxiter)
     return a
 end
 
+@testset "improvement factor of a swap, d = $d" for d in 2:4
+    @test SimplexAdapt.SWAPIMPROVE > 1
+    a, ws = poorstate(d)
+    (; ℓmin, ℓmax) = extremes(a)
+    v, w = firstswap(ws, a, ℓmin, ℓmax)                      # accepted without a factor
+    q0 = shellquality(ws, a, v, w)
+    @test !SimplexAdapt.swapshell!(ws, a, v, w, q0, ℓmin, ℓmax, Inf)     # no star reaches an infinite quality
+    @test check(a)
+    @test swapedge!(ws, a, v, w, q0, ℓmin, ℓmax) && check(a)
+end
+
 @testset "rejection memory, d = $d" for d in 2:4
     # the swap passes give the same mesh as without the memory
     for state in (() -> poorstate(d), () -> perturbedstate(d, 5))

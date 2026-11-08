@@ -1,6 +1,10 @@
 # Edge swaps (Caplan Table 3.1, Alg. 3.2 and 3.3, pp. 50, 54–55): the shell of an edge, re-inserted from one of its
 # vertices. Design: CONTRIBUTING.md, "Method", "Boundaries".
 
+# factor by which a swap of the quality passes must raise the worst quality of its shell (the idea of Mmg's
+# `MMG3D_SSWAPIMPROVE`, with a smaller value); swap-outs only need a strict improvement of their bound
+const SWAPIMPROVE = 1.01
+
 # worst quality of the real simplices among the slots ks
 function worstquality(a::Adaptation{d,N,T}, ks) where {d,N,T}
     q = T(Inf)
@@ -18,13 +22,14 @@ vertex `p` of the shell, other than `v` and `w`, whose star has the best worst q
 that quality exceeds `q0`, the edges at `p` stay within `[ℓmin, ℓmax]` (the edge length range of the mesh, so that
 swaps never widen it) and the insertion is valid (see `evaluate`). Geometry hierarchy (Caplan p. 51): `p` must lie on
 every surface containing the edge, and edges on `d - 1` or more surfaces (Caplan's geometry Edges) are not swapped.
-`swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)` does the same for the shell of the edge in `ws.cavity`.
+`swapshell!(ws, a, v, w, q0, ℓmin, ℓmax, improve = 1)` does the same for the shell of the edge in `ws.cavity`, and
+requires a quality above `improve * q0`.
 """
 function swapedge!(ws::Workspace, a::Adaptation, v, w, q0, ℓmin, ℓmax, k = 0)
     return !isempty(shell!(ws.cavity, ws, a, v, w, k)) && swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)
 end
 
-function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax) where {d,N,T}
+function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax, improve = one(T)) where {d,N,T}
     cavity!(ws, a)
     # a shell of one cell tag without ghosts has no boundary or interface facets: its edge lies on no surface
     surfaces = ws.uniform[] ? empty!(ws.set) : edgesurfaces!(ws, a, v, w)
@@ -36,7 +41,7 @@ function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓma
         mark!(ws.vmarks, p)
         surfaces ⊆ a.geosets[a.geo[p]] && push!(candidates, p)     # g_p ⪯ g_e (Caplan Alg. 3.3, line 9)
     end
-    best, qbest = zero(Int32), T(q0)
+    best, qbest = zero(Int32), T(q0) * T(improve)
     for p in candidates
         # lines 12–20 of Caplan Alg. 3.3, but strictly better than the best so far: every swap then raises the sorted
         # list of qualities of the mesh, so swap passes end (`qmin` only rejects the worse candidates early)
@@ -78,7 +83,8 @@ end
     swapedges!(ws, a, qt; maxiter = typemax(Int), debug = false) -> number of swaps
 
 Swap the edges whose shell has a simplex of quality at most `qt`, each with the worst quality of its shell as `q0`
-(see `swapedge!`; Caplan Alg. 3.2), those of the worst simplices first, until an iteration swaps nothing or for
+raised by the factor `SWAPIMPROVE` (see `swapedge!`; Caplan Alg. 3.2), those of the worst simplices first, until an
+iteration swaps nothing or for
 `maxiter` iterations (Caplan p. 53: until no change for `qt = 0.4`, five iterations for `qt = 0.8`). The edge length
 range of the mesh is taken at the start of every iteration and never widens, so a shell whose swap was rejected is not
 evaluated again until it changes (see `isrejected`). After the first iteration, only the edges touched since the
@@ -111,7 +117,7 @@ function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(I
             end
             q0 = worstquality(a, ws.cavity)                         # (Caplan Alg. 3.2, line 4)
             q0 > qt && continue                                     # (Caplan Alg. 3.2, line 5)
-            if !swapshell!(ws, a, v, w, q0, ℓmin, ℓmax)
+            if !swapshell!(ws, a, v, w, q0, ℓmin, ℓmax, SWAPIMPROVE)
                 rejected!(ws, a, v, w)
                 continue
             end
