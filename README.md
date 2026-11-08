@@ -1,8 +1,8 @@
 # SimplexAdapt.jl
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/mesh-dark.png">
-  <img alt="The unit square adapted to a metric along a circle, with a zoom on the stretched triangles in the layer" src="docs/img/mesh-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/banner-dark.png">
+  <img alt="Supersonic flow around a cylinder: density in the upper half, and in the lower half the adapted mesh, its triangles stretched along the shocks" src="docs/img/banner-light.png">
 </picture>
 
 Metric-based adaptation of simplicial meshes of any dimension in Julia, written for 4D space-time meshes (3D + t).
