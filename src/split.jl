@@ -50,6 +50,8 @@ function extremes(a::Adaptation{d,N,T}) where {d,N,T}
         xs, Ms = a.x[c], a.M[c]
         qmin = min(qmin, a.quality[k])
         for j in 2:N, i in 1:j-1
+            l, L = endlengths(Ms[i], Ms[j], xs[j] - xs[i])
+            maybelonger(l, L, ℓmax) || maybeshorter(l, L, ℓmin) || continue     # the extremes cannot change
             ℓ = edgelength(Ms[i], Ms[j], xs[j] - xs[i])
             ℓmin, ℓmax = min(ℓmin, ℓ), max(ℓmax, ℓ)
         end
@@ -60,7 +62,7 @@ end
 # the edges longer than ℓt, each with a simplex containing it, longest first (Caplan Alg. 3.5, lines 7–12)
 function longedges!(ws::Workspace, a::Adaptation, ℓt)
     edges = empty!(ws.edges)
-    foreachedge(ws, a) do ℓ, v, w, k
+    foreachedge((l, L) -> maybelonger(l, L, ℓt), ws, a) do ℓ, v, w, k
         ℓ > ℓt && push!(edges, (ℓ, v, w, k))
     end
     return sort!(edges; alg = QuickSort, rev = true)

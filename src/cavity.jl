@@ -221,15 +221,17 @@ function edgesurfaces!(ws::Workspace{d,N}, a::Adaptation, v, w) where {d,N}
 end
 
 # call f(ℓ, v, w, k) once for every edge (v, w), v < w, with its length ℓ and a simplex k containing it (f must not use
-# ws.ball or ws.vmarks)
-function foreachedge(f::F, ws::Workspace, a::Adaptation) where {F}
+# ws.ball or ws.vmarks), unless possible(l, L) is false for the end point lengths l <= L of the edge: then its length,
+# whose logarithmic mean is the expensive part, is not computed
+function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation) where {F,G}
     for v in eachindex(a.x)
         a.vcell[v] == 0 && continue
         reset!(ws.vmarks, length(a.x))
         for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
             (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
             mark!(ws.vmarks, w)
-            f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
+            l, L = endlengths(a.M[v], a.M[w], a.x[w] - a.x[v])
+            possible(l, L) && f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
         end
     end
     return nothing
