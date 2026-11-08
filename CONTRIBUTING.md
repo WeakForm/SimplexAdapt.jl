@@ -157,11 +157,17 @@ comment as `(Caplan eq. 2.17)`.
   (eq. 2.45): the limit is then independent of the coordinate axes and bounds the length change of every edge by
   `href`. Line 7 of Alg. 3.7 is taken as the inverse of line 5, `Mᵢ^½ exp(s) Mᵢ^½`.
 - Swaps must improve the worst quality of their cavity strictly (Alg. 3.3, line 15 also accepts equality): every swap
-  then raises the sorted list of qualities of the mesh, so swap passes terminate. The edge length range a swap must
-  not widen is taken once per pass iteration, not per swap (Alg. 3.3, lines 1–2): it only narrows during a pass. The
-  candidates of a pass are the edges of the simplices below the target quality, worst first; that is the set of
-  Alg. 3.2, lines 2–6, without visiting every edge. Edges on `d - 1` or more surfaces stand for Caplan's geometry
-  Edges (p. 51) and are never swapped; in 2D, that is every boundary and interface edge.
+  then raises the sorted list of qualities of the mesh, so swap passes terminate. The swaps of the quality passes must
+  raise it by the factor `SWAPIMPROVE` = 1.01 (the idea of Mmg's `MMG3D_SSWAPIMPROVE`); swap-outs only need the strict
+  improvement. The edge length range a swap must not widen is taken once per pass iteration, not per swap (Alg. 3.3,
+  lines 1–2): it only narrows during a pass. The candidates of a pass are the edges of the simplices below the target
+  quality, worst first; that is the set of Alg. 3.2, lines 2–6, without visiting every edge. Edges on `d - 1` or more
+  surfaces stand for Caplan's geometry Edges (p. 51) and are never swapped; in 2D, that is every boundary and interface
+  edge.
+- Active list: after the first iteration of a split or swap pass, only the edges whose two end points were touched
+  since the previous iteration began are listed (Alg. 3.2 and 3.5 go over all candidates in every iteration). An edge
+  whose shell changes during an iteration, before its turn, is therefore evaluated in the next iteration and not in
+  this one, which changes results.
 - The unit vector `e` of eq. 3.10 is the edge vector divided by its metric length: a step of `ω` is then measured in
   the local mesh size, not in absolute units.
 - Geometric fidelity is checked by conservation (volume per cell tag, measure per surface), not by projection onto
@@ -189,9 +195,14 @@ through free lists; output compacts and renumbers.
   `cells[k][1] == -1` marks a free slot.
 - **Stamps:** `stamp::Vector{Int}`, per simplex slot the time of its last change: filled, a neighbor replaced or a
   vertex moved; time is `clock`, the number of mesh changes (`apply!`, `relocate!`). A pass remembers the edges whose
-  operation it rejected, with the time (`Workspace.rejected`), and skips them while no simplex of their cavity has a
-  later stamp: the evaluation depends only on the simplices of the cavity, their vertices and the outer simplices of
-  its boundary, and the acceptance bounds of a pass never widen (see `isrejected`).
+  operation it rejected, with the time (`Workspace.rejected`, kept over the iterations of the pass, one entry per
+  edge), and skips them while no simplex of their cavity has a later stamp: the evaluation depends only on the
+  simplices of the cavity, their vertices and the outer simplices of its boundary, and the acceptance bounds of a pass
+  never widen (see `isrejected`). `Workspace.vtouch` holds per vertex the time of the last change of a simplex
+  containing it, set together with the stamps. In a pass that removes no vertices (split and swap passes), an edge
+  rejected at time `t` with an end point not touched since `t` still exists and has an unchanged shell (`untouched`),
+  so its shell is not built; and the active list of a pass (see the deviations) lists only edges with both end points
+  touched since the previous iteration began.
 - **Orientation:** the closed mesh is consistently oriented: two simplices sharing a facet induce opposite
   orientations on it. Real simplices have positive volume. A ghost on the facet opposite local vertex `i` of a real
   simplex `κ` is `κ` with `vᵢ` replaced by 0 and the two other vertices of lowest local index swapped (an odd
@@ -309,9 +320,17 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    but lowered the quasi-unit edges from 0.93 to 0.85 and the simplices above quality 0.8 from 45 to 28 %: the swap-outs
    that lower the local quality make room for later splits, so a change needs a decision on the schedule. Results still
    depend in the last bit on the platform and, in 3D, on the inlining of StaticArrays' 3 × 3 determinant; memory
-   locality (renumbering) is untried. Before threading: `edgegeo!` may append to the shared `a.geosets`, `a.clock` is
-   shared, and `locate` uses a deterministic walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a
-   stochastic walk terminates).
+   locality (renumbering) is untried. Second round (2026-11-08; one thread on an AMD Ryzen 9 9950X, Julia 1.12; dumps of an adaptive loop for a moving front, time of one `adapt` against the commit before the round, cells in): 10.6 →
+   7.7 s (2D, 0.50M), 29.5 → 18.4 s (3D, 0.43M), 37.2 → 27.0 s (4D, 0.22M), and single runs 56.4 → 39.3 s (2D, 2.03M),
+   333 → 217 s (3D, 3.49M), 173 → 139 s (4D, 0.91M). The changes: threshold tests on edge lengths by the bounds of the
+   logarithmic mean, no search for the surfaces of an edge with a uniform shell, no shell for edges whose rejection
+   provably still holds (`untouched`), `connect!` by hashing, the powers of `quality` by `sqrt` and `cbrt`, the active
+   list and the improvement factor of swaps (see the deviations). The last three change results: in the input metric, on
+   the six inputs from 0.45M to 3.5M cells in, quasi-unit edges within -0.0001 to +0.0010, mean quality within -0.0002
+   to +0.0004, simplices above quality 0.8 within -0.0007 to +0.0035, output cells within -0.14 to +0.02 %, the worst
+   quality -0.028 to +0.001 (it scatters between nearby inputs). Before threading: `edgegeo!` may append to the shared
+   `a.geosets`, `a.clock` is shared, and `locate` uses a deterministic walk that can cycle on non-Delaunay meshes
+   (bounded by `MAXWALK`; a stochastic walk terminates).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. Later, by demand: curved boundaries through `project`, parallel adaptation (partitioned, interfaces frozen and
