@@ -379,7 +379,18 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
-7. **Parallel adaptation** (in progress): rounds of non-overlapping cavities instead of partitions with frozen
-   interfaces (after Loseille): the 4D inputs of the moving-front problem have about 20 pentatopes per vertex, so a part
-   per thread would be only a few vertices wide, and most cavities would cross an interface.
+7. **Parallel adaptation** (done for the passes, 2026-11-20; see "Parallel adaptation"): rounds of non-overlapping
+   cavities instead of partitions with frozen interfaces (after Loseille): the 4D inputs of the moving-front problem have
+   about 20 pentatopes per vertex, so a part per thread would be only a few vertices wide, and most cavities would cross
+   an interface. Measured on the AMD Ryzen 9 9950X (16 cores, Julia 1.13, threads pinned with `JULIA_EXCLUSIVE=1`;
+   dumps of the front problem, against main on one thread): 2D 0.44M cells in 6.48 s → 1.22 s on 16 threads (5.3×),
+   3D 0.43M 19.0 → 2.95 s (6.5×), 4D 0.22M 25.6 → 4.01 s (6.4×); 2D 1.95M 36.9 → 6.92 s (5.3×), 3D 3.49M 219 → 31.2 s
+   (7.0×), 4D 0.91M 129 → 17.1 s (7.5×); 8 threads 3.6× to 4.7×. One worker gives the output of main bit for bit
+   (except for the last bit in 3D, see "Performance") and is 1 to 3 % slower. With 16 workers, quasi-unit edges in the
+   input metric change by -0.0018 to +0.0010 and mean quality by -0.0019 to -0.0006 (output cells within 0.7 %). Known
+   costs at 16 threads (4D 0.22M): commits 47 %, preparations 21 %, the serial selection 9 %, lists and rejections
+   between rounds 18 %; workers wait at the barrier for about a sixth of the time. The work per operation is about 1.5
+   times that of one thread: rebuilt cavities, candidates prepared again after their cavity changed, and the lower
+   clock and shared caches of 16 busy cores. Larger rounds lose more preparations; 32 to 96 candidates per worker
+   differ by a few percent.
 8. Later, by demand: curved boundaries through `project`, moving space-time domains.

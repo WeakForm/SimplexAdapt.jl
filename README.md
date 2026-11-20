@@ -15,6 +15,8 @@ Metric-based adaptation of simplicial meshes of any dimension in Julia, written 
 - Metric utilities: the metric implied by a mesh and step limiting against it
 - `check` for the validity of a mesh, `edgelengths` and `qualities` in a metric
 - Allocation-free kernels, 4–10 times faster than avro on one thread in 4D
+- Parallel passes on Julia's threads, 5–7.5 times faster on 16 cores than on one, deterministic for a fixed number of
+  threads
 
 Error estimation, metric construction from a solution and solution transfer belong to the finite element code. The
 package depends only on StaticArrays and the standard library.
@@ -76,8 +78,7 @@ SimplexAdapt adapted every input, the largest (3.7 · 10⁶ to 7.3 · 10⁶ pent
 
 ## Contributing
 
-The package is under development; threading is next. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the rules, the
-design and the roadmap.
+The package is under development. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the rules, the design and the roadmap.
 
 ## License
 
