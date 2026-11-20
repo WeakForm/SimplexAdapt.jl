@@ -216,7 +216,7 @@ end
     @test SimplexAdapt.rejectiontime(ws.rejected[1], 0, v, w) == -1 &&
           !remembered(first(e for e in alledges(a) if e != (v, w))...)
     @test remembered(v, w)
-    @test SimplexAdapt.untouched(a, v, w, SimplexAdapt.rejectiontime(ws.rejected[1], 1, v, w))    # nothing changed since
+    @test SimplexAdapt.untouched(a, v, w, SimplexAdapt.rejectiontime(ws.rejected[1], 1, v, w))  # nothing changed since
     shellvertices = unique(p for k in ws.cavity for p in a.cells[k] if p != 0)
     p = shellvertices[1]                                     # a move (here to the same place) of a vertex of it
     ball!(ws.cavity, ws, a, p)

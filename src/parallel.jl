@@ -3,7 +3,6 @@
 # cavities share no vertex with an earlier selected one, and the workers apply these concurrently. Design:
 # CONTRIBUTING.md, "Parallel adaptation".
 
-const DEFER = -1                 # `commit` result: leave the candidate to the next round
 const ROUNDSIZE = 64             # candidates per worker and round
 
 """
@@ -27,30 +26,20 @@ struct Workers{d,N,T}
     old::Vector{Int}                             # per owner, the rejections before the current iteration (sorted)
     taken::Marks                                 # the vertices of the cavities selected in a round
     written::Marks                               # with `debug`, the outer simplices the operations of a round changed
-    round::Base.RefValue{Int}                    # number of rounds so far
     slack::Base.RefValue{Int}                    # free simplex slots per candidate a worker holds before a round
 end
 
-function Workers(ws::Workspace{d,N,T}) where {d,N,T}
-    return Workers{d,N,T}([ws], Tuple{T,Int32,Int32,Int32}[], Int32[], [1:0], [1], Int32[], Tuple{Int32,Int32}[],
-                          Tuple{Int32,Int32}[], [Tuple{Int32,Int32,Int}[]], [0], Marks(), Marks(), Ref(0), Ref(4N))
+function Workers(ws::Vector{Workspace{d,N,T}}) where {d,N,T}
+    n = length(ws)
+    return Workers{d,N,T}(ws, Tuple{T,Int32,Int32,Int32}[], Int32[], fill(1:0, n), ones(Int, n), Int32[],
+                          Tuple{Int32,Int32}[], Tuple{Int32,Int32}[], [Tuple{Int32,Int32,Int}[] for _ in 1:n],
+                          zeros(Int, n), Marks(), Marks(), Ref(4N))
 end
+Workers(ws::Workspace) = Workers([ws])
 
 function Workers(a::Adaptation, n = Threads.nthreads())
     n >= 1 || throw(ArgumentError("the number of workers must be at least 1, got $n"))
-    wk = Workers(Workspace(a))
-    foreach(_ -> push!(wk.ws, Workspace(a)), 2:n)
-    for _ in 2:n
-        push!(wk.lists, 1:0)
-        push!(wk.cursor, 1)
-        push!(wk.rejected, eltype(wk.rejected)())
-        push!(wk.old, 0)
-    end
-    for ws in wk.ws, _ in 2:n
-        push!(ws.outbox, eltype(ws.outbox)())
-        push!(ws.rejected, eltype(ws.rejected)())
-    end
-    return wk
+    return Workers([Workspace(a, n) for _ in 1:n])
 end
 
 # f(w) for every worker w, concurrently
@@ -67,7 +56,6 @@ chunk(w, m, n) = (w - 1) * m ÷ n + 1:w * m ÷ n
 
 # shortest and longest edge and worst simplex quality of the mesh (see `extremes`), from a part per worker
 function extremes(wk::Workers{d,N,T}, a::Adaptation) where {d,N,T}
-    length(wk.ws) == 1 && return extremes(a)
     parts = Vector{@NamedTuple{ℓmin::T, ℓmax::T, qmin::T}}(undef, length(wk.ws))
     foreachworker(w -> parts[w] = extremes(a, chunk(w, length(a.cells), length(wk.ws))), wk)
     return (; ℓmin = minimum(e -> e.ℓmin, parts), ℓmax = maximum(e -> e.ℓmax, parts),
@@ -85,6 +73,17 @@ end
 function rejectiontime(wk::Workers, v, w)
     u = owner(v, length(wk.ws))
     return rejectiontime(wk.rejected[u], wk.old[u], v, w)
+end
+
+# the preparation of a split or swap of the candidate edge i (see `process!`): 0 if its operation was rejected on the
+# shell it still has (see `untouched`, `isrejected`) or the edge is gone, else a simplex of its shell in `ws.cavity`
+function prepareedge!(wk::Workers, ws::Workspace, a::Adaptation, edges, i)
+    (_, v, w, k) = edges[i]
+    t = rejectiontime(wk, v, w)
+    untouched(a, v, w, t) && (rejected!(ws, a, v, w); return zero(Int32))     # no shell to build
+    isempty(shell!(ws.cavity, ws, a, v, w, k)) && return zero(Int32)
+    isrejected(ws, a, t) && (rejected!(ws, a, v, w); return zero(Int32))
+    return ws.cavity[1]                                                         # a hint that gives the same shell
 end
 
 # merge the rejections of the workers in the current iteration of a pass into those of the owners of the edges
@@ -157,20 +156,13 @@ end
 Process the candidates of a pass in the lists `wk.lists`, each in order. `prepare(ws, i)` decides on the current mesh
 whether candidate `i` needs an operation: 0 if not, else a positive hint for it (a simplex of its cavity), with its
 cavity in `ws.cavity` (needed only if `!ws.serial[]`). `commit(ws, i, hint)` performs the operation and returns its
-kind, 1 to 3, which is counted, 0 if it was rejected, or `DEFER` (see `defer!`). With `debug`, the state is checked
-after every operation.
+kind, 1 to 3, which is counted, or 0 if it was rejected or deferred (`ws.deferred`, see `defer!`). With `debug`, the
+state is checked after every operation.
 
 With one worker, every candidate is committed right after its preparation. With more, the candidates go in rounds of
-up to `ROUNDSIZE` per worker: those left by the last round, and new ones taken from the lists in turn. The workers
-prepare them on the mesh at the start of the round, concurrently, each every `nw`-th of them; a serial step selects, in
-order (left ones first), those whose cavities share no vertex with the cavity of a candidate selected before; the
-workers commit the selected ones concurrently, in equal shares, and leave the others to the next round. A candidate
-left over keeps its preparation while no vertex of its cavity is touched. The selected candidates have disjoint
-cavities, and outer simplices of `∂C` too: an outer simplex has `d ≥ 2` vertices on its facet of `∂C`, or `d - 1` and
-the ghost vertex, which in 2D needs the ghosts next to a cavity listed with it (see `prepared!`). So their operations
-neither see nor touch each other's simplices, except for touching the vertex of an outer simplex opposite `∂C` (with
-the same time). Every change of a round has the time of the round (see `apply!`), and rejections made in the
-preparation that of the round before. The result is deterministic for a fixed number of workers.
+up to `ROUNDSIZE` per worker: the workers prepare them concurrently, a serial step selects those whose cavities share
+no vertex with that of a candidate selected before, and the workers commit these concurrently; the others are left to
+the next round. Design and why the commits do not interfere: CONTRIBUTING.md, "Parallel adaptation".
 """
 function process!(prepare::F, commit::G, wk::Workers, a::Adaptation; debug = false) where {F,G}
     foreach(ws -> fill!(ws.counts, 0), wk.ws)
@@ -187,17 +179,20 @@ function process!(prepare::F, commit::G, wk::Workers, a::Adaptation; debug = fal
     wk.cursor .= first.(wk.lists)
     empty!(wk.carried)
     barrier, n = Barrier(length(wk.ws)), Ref(0)
-    # a thread per worker, unless there are more workers than threads or `adapt` runs within threads already
-    if length(wk.ws) <= Threads.nthreads() && ccall(:jl_in_threaded_region, Cint, ()) == 0
-        Threads.@threads :static for w in eachindex(wk.ws)
-            rounds!(prepare, commit, wk, w, a, barrier, n, debug)
+    try
+        # a task per worker, each on its own thread while there are enough (as `@threads :static`, which cannot run
+        # within threads), so that the workers do not wait for each other at the barriers
+        tids = Threads.threadpooltids(:default)
+        tasks = map(eachindex(wk.ws)) do w
+            task = Task(() -> rounds!(prepare, commit, wk, w, a, barrier, n, debug))
+            task.sticky = true
+            ccall(:jl_set_task_tid, Cint, (Any, Cint), task, tids[(w - 1) % length(tids) + 1] - 1)
+            schedule(task)
         end
-    else                                                             # workers that share threads take turns
-        @sync for w in eachindex(wk.ws)
-            Threads.@spawn rounds!(prepare, commit, wk, w, a, barrier, n, debug)
-        end
+        foreach(wait, tasks)
+    finally
+        foreach(ws -> ws.serial[] = true, wk.ws)
     end
-    foreach(ws -> ws.serial[] = true, wk.ws)
     return ntuple(c -> sum(ws -> ws.counts[c], wk.ws), 3)
 end
 
@@ -210,7 +205,7 @@ function rounds!(prepare::F, commit::G, wk::Workers, w, a::Adaptation, barrier, 
             if w == 1
                 admit!(wk, ROUNDSIZE * nw - length(wk.carried))
                 n[] = length(wk.carried) + length(wk.fresh)          # the candidates of the round, in order
-                n[] > 0 && (wk.round[] += 1; prepareround!(wk, a, cld(n[], nw)))
+                n[] > 0 && prepareround!(wk, a, cld(n[], nw))
             end
             wait!(barrier)
             n[] == 0 && return
@@ -238,9 +233,10 @@ end
 function carryover!(wk::Workers, n)
     nw = length(wk.ws)
     empty!(wk.carried)
+    left = zeros(Int32, nw)                          # the entries not selected come first in `carry`, in order
     for p in 1:n
         w, j = (p - 1) % nw + 1, (p - 1) ÷ nw + 1
-        wk.ws[w].won[j] || push!(wk.carried, (Int32(w), wk.ws[w].carryat[j]))
+        wk.ws[w].won[j] || push!(wk.carried, (Int32(w), left[w] += 1))
     end
     for (w, ws) in enumerate(wk.ws), j in ws.ndeferred[]+1:length(ws.carry)
         push!(wk.carried, (Int32(w), Int32(j)))
@@ -408,25 +404,20 @@ function select!(wk::Workers, a::Adaptation, n)
 end
 
 # worker w commits every nw-th winner of a round, so that the workers share them evenly, and leaves the candidates it
-# prepared that were not selected (at `ws.carryat`), then the deferred ones it committed, with the vertices of their
-# cavities, to the next round. Afterwards, `ws.deferred` tells whether an operation was deferred
+# prepared that were not selected, then the deferred ones it committed, with the vertices of their cavities, to the
+# next round. Afterwards, `ws.deferred` tells whether an operation was deferred
 function commitround!(commit::G, wk::Workers, w, a::Adaptation; debug = false) where {G}
     ws = wk.ws[w]
     empty!(ws.carry)
     empty!(ws.kept)
-    resize!(ws.carryat, length(ws.entries))
-    for j in eachindex(ws.entries)
-        ws.won[j] && continue
-        carry!(ws, ws, j)
-        ws.carryat[j] = length(ws.carry)
-    end
+    foreach(j -> ws.won[j] || carry!(ws, ws, j), eachindex(ws.entries))
     ws.ndeferred[] = length(ws.carry)
     for n in w:length(wk.ws):length(wk.winners)
         (u, j) = wk.winners[n]
         (i, hint) = wk.ws[u].entries[j]
         ws.deferred[] = false
         c = commit(ws, i, hint)
-        if c != DEFER && !ws.deferred[]
+        if !ws.deferred[]
             count!(ws, c) && debug && (check(a); disjoint!(wk, ws, a))
             continue
         end

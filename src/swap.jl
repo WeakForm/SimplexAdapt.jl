@@ -115,29 +115,14 @@ function swapedges!(wk::Workers, a::Adaptation{d,N,T}, qt; maxiter = typemax(Int
         range = (ℓmin, ℓmax)
         edges = badedges!(wk, a, qt, since)
         # a shell unchanged since its swap was rejected: q0 is the same and the length range only narrows
-        function prepare(ws, i)
-            (_, v, w, k) = edges[i]
-            t = rejectiontime(wk, v, w)
-            if untouched(a, v, w, t)                                 # no shell to build
-                rejected!(ws, a, v, w)
-                return zero(Int32)
-            end
-            # earlier swaps may have removed the edge (empty shell) or changed its shell
-            isempty(shell!(ws.cavity, ws, a, v, w, k)) && return zero(Int32)
-            if isrejected(ws, a, t)
-                rejected!(ws, a, v, w)
-                return zero(Int32)
-            end
-            return ws.cavity[1]
-        end
+        prepare(ws, i) = prepareedge!(wk, ws, a, edges, i)
         function commit(ws, i, k)
             (_, v, w, _) = edges[i]
             ws.serial[] || shell!(ws.cavity, ws, a, v, w, k)        # a worker of a round prepared other shells since
             q0 = worstquality(a, ws.cavity)                         # (Caplan Alg. 3.2, line 4)
             q0 > qt && return 0                                     # (Caplan Alg. 3.2, line 5)
             if !swapshell!(ws, a, v, w, q0, range..., SWAPIMPROVE)
-                ws.deferred[] && return DEFER
-                rejected!(ws, a, v, w)
+                ws.deferred[] || rejected!(ws, a, v, w)
                 return 0
             end
             ℓ = edgelength(a.M[v], a.M[w], a.x[w] - a.x[v])

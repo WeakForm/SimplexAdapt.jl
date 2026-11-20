@@ -53,11 +53,14 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   quality kernels use `quadratic`, which sums in a fixed order. The 3 × 3 determinant of StaticArrays still uses `dot`,
   so `check` compares cached values with a relative tolerance.
 - Threads only through the rounds of `process!` (see "Parallel adaptation"), `foreachworker` (the lists of a pass) and
-  `threadedmap` (the loops over every item of construction); atomics and a lock only in the `Barrier` of the rounds.
+  `threadedmap` and `neighbors` (the loops over every item of construction); atomics and a lock only in the `Barrier`
+  of the rounds.
 
 ## Acceptance gates
 
-- All tests pass (`julia --project -e 'using Pkg; Pkg.test()'`), and new code has tests.
+- All tests pass (`julia --project -e 'using Pkg; Pkg.test()'`), and new code has tests. Changes to the parallel passes
+  are also tested on several threads (`julia -t 4 --project -e 'using Pkg; Pkg.test()'`): `Pkg.test` runs the tests on
+  as many threads as the calling process has, and on one thread the workers take turns.
 - **Every test that modifies a mesh runs with the validity check after every operation** (see "Invariants"), in
   `d = 2, 3, 4`.
 - `@inferred` holds on public entry points, and `@allocated == 0` for the operator kernels.
@@ -177,7 +180,7 @@ comment as `(Caplan eq. 2.17)`.
 - With several workers, a pass processes its candidates in rounds (see "Parallel adaptation"): in classes of the sort
   key, scattered within a class, each round on the mesh as it was at its start, and the candidates whose cavities
   overlap that of an earlier selected one later. The order of Alg. 3.2, 3.4 and 3.5 (worst or longest first) holds
-  between classes only.
+  between the classes of the list of one worker only: a round takes candidates from every list in turn.
 - A star whose facets cannot be matched (`connect!`, the cache rule of p. 49) is rejected and counted in
   `Workspace.inconsistent`, not raised as an error: it cannot occur in a valid state after Proposition 1, so tests
   require the count to stay zero, but a bug must not abort an adaptation.
@@ -234,7 +237,7 @@ the operators unchanged and serial; only the order in which a pass processes its
 - **Lists:** the worker `(v - 1) % nw + 1` owns vertex `v` (`owner`). It lists the candidate edges `(v, w)`, `v < w`, of
   a pass (from the balls of its vertices, or sent to it by the workers scanning the simplices) and keeps their
   rejections. One worker sorts its list by the key of the pass, as the serial schedule; several sort by classes of the
-  key (lengths in factors `2^¼`, qualities in steps of 0.05) and within a class by a hash of the edge (`scatter!`), so
+  key (lengths in factors `2^¼`, qualities in steps of 0.05) and within a class by a hash of the edge (`scramble`), so
   that the candidates of a round are spread over the mesh.
 - **Rounds:** a round takes the candidates left by the last one and new ones from the lists in turn, up to `ROUNDSIZE`
   per worker. The workers prepare them concurrently on the mesh as it is at the start of the round (the filters of the
@@ -256,10 +259,11 @@ the operators unchanged and serial; only the order in which a pass processes its
 - **Determinism:** the result depends on the number of workers, not on the number of threads or their timing. One
   worker processes the candidates one after the other, in the order of the serial schedule, with the same result as
   before the parallel passes.
-- **Threads:** a worker per thread (`@threads :static`), the rounds separated by a barrier at which waiting workers
-  spin briefly and then sleep. More workers than threads, or `adapt` called within threads, take tasks instead. More
-  workers than physical cores do not pay: on the 16 cores of the benchmark machine, 32 threads (SMT) take 1.4 to 2
-  times as long as 16.
+- **Threads:** a task per worker, pinned to a thread of its own while there are enough (as `@threads :static` does,
+  which cannot run within threads; unpinned tasks share threads and wait for each other at the barriers: 4D, 32
+  threads, 17.6 instead of 7.0 s). The rounds are separated by a barrier at which waiting workers spin briefly and then
+  sleep. More workers than physical cores do not pay: on the 16 cores of the benchmark machine, 32 threads (SMT) take
+  1.3 to 1.8 times as long as 16.
 
 ## Invariants
 
@@ -374,9 +378,8 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    to +0.0004, simplices above quality 0.8 within -0.0007 to +0.0035, output cells within -0.14 to +0.02 %, the worst
    quality -0.028 to +0.001 (it scatters between nearby inputs). The lower bound of the 3D layer case in `test/adapt.jl`
    is 0.75 since this round, by maintainer decision: the swap factor gives 0.79, and the commit before the round
-   scatters from 0.76 to 1.09 over the widths and iteration counts around that case. Before threading: `edgegeo!` may
-   append to the shared `a.geosets`, `a.clock` is shared, and `locate` uses a deterministic walk that can cycle on
-   non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
+   scatters from 0.76 to 1.09 over the widths and iteration counts around that case. `locate` uses a deterministic
+   walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. **Parallel adaptation** (done for the passes, 2026-11-20; see "Parallel adaptation"): rounds of non-overlapping

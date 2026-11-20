@@ -37,9 +37,10 @@ mark!(m::Marks, i) = (m.stamp[i] = m.epoch[]; m)
 const BoundaryFacet = @NamedTuple{k::Int32, i::Int32, o::Int32, m::Int32}
 
 """
-    Workspace(a::Adaptation)
+    Workspace(a::Adaptation, n = 1)
 
-Scratch buffers and visited marks of the operators on `a` (one per worker; see CONTRIBUTING.md, "Data layout"). The
+Scratch buffers and visited marks of the operators on `a`, for one of `n` workers (see CONTRIBUTING.md, "Data
+layout"); it holds free slots of `a`, so it serves only `a`. The
 cavity `C` is `cavity`, its boundary `∂C` is `boundary`; the star `B(p, ∂C)` evaluated last is `star` with `startag`,
 `starvol` (Euclidean volumes), `starquality` (qualities, NaN for ghosts; complete after a valid `evaluate`) and
 `starnbr`, whose entries are `r > 0` for the outer simplex of `boundary[r]` and `r < 0` for the new simplex `star[-r]`.
@@ -77,7 +78,6 @@ struct Workspace{d,N,T}
                                                       # the preparation, first and last of its vertices in `reserved`)
     reserved::Vector{Int32}                      # the vertices of the cavities of the candidates of a round
     won::Vector{Bool}                            # per entry, whether it was selected (see `select!`)
-    carryat::Vector{Int32}                       # per entry not selected, its place in `carry`
     ndeferred::Base.RefValue{Int}                # `carry` holds deferred candidates after this many entries
     carry::Vector{Tuple{Int32,Int32,Int,Int,Int}}     # the candidates left to the next round, their vertices in `kept`
     kept::Vector{Int32}
@@ -92,16 +92,15 @@ struct Workspace{d,N,T}
     inconsistent::Base.RefValue{Int}             # stars rejected by `connect!` (a bug if ever nonzero)
 end
 
-function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
+function Workspace(a::Adaptation{d,N,T}, n = 1) where {d,N,T}
     return Workspace{d,N,T}(Marks(), Marks(), Marks(), Int32[], BoundaryFacet[], Int32[], SVector{N,Int32}[], Int32[],
                             T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Marks(), Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)),
                             zeros(T, length(a.surfaces)), Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[],
-                            [Tuple{T,Int32,Int32,Int32}[]], [Tuple{Int32,Int32,Int}[]], Int32[], Int32[],
-                            Vector{Int32}[],
-                            Tuple{Int32,Int32,Int,Int,Int}[], Int32[], Bool[], Int32[], Ref(0),
-                            Tuple{Int32,Int32,Int,Int,Int}[], Int32[],
-                            zeros(Int, 3), Ref(true), Ref(false), Ref(false), Ref(zero(Int32)), Ref(false), Ref(0))
+                            [Tuple{T,Int32,Int32,Int32}[] for _ in 1:n], [Tuple{Int32,Int32,Int}[] for _ in 1:n],
+                            Int32[], Int32[], Vector{Int32}[], Tuple{Int32,Int32,Int,Int,Int}[], Int32[], Bool[],
+                            Ref(0), Tuple{Int32,Int32,Int,Int,Int}[], Int32[], zeros(Int, 3), Ref(true), Ref(false),
+                            Ref(false), Ref(zero(Int32)), Ref(false), Ref(0))
 end
 
 # reject a split or collapse at a test after which Caplan swaps the edge out instead (Alg. 3.4, lines 12–15, 18–21;

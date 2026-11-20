@@ -101,14 +101,14 @@ function collapseedges!(wk::Workers, a::Adaptation{d,N,T}; qmin = T(Inf), ℓmax
         function commit(ws, i, _)
             (_, v, w, k) = edges[i]
             collapseedge!(ws, a, v, w; qmin = qlimit, ℓmax) && return 1
-            ws.deferred[] && return DEFER
+            ws.deferred[] && return 0
             swappable = ws.swapout[]
             collapseedge!(ws, a, w, v; qmin = qlimit, ℓmax) && return 1
-            ws.deferred[] && return DEFER
+            ws.deferred[] && return 0
             # the hint k of the list is a simplex of the worker's cavity only in serial passes
             swapout && (swappable || ws.swapout[]) &&                   # (Caplan Alg. 3.4, lines 13–15, 19–21)
                 swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, ws.serial[] ? k : 0) && return 2
-            return ws.deferred[] ? DEFER : 0
+            return 0
         end
         n, s = process!(prepare, commit, wk, a; debug)
         collapses += n

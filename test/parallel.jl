@@ -33,14 +33,23 @@ using SimplexAdapt: Workers
 end
 
 @testset "several workers within threads" begin
-    # adaptations run concurrently, each with two workers, give the same mesh
+    # adaptations run concurrently, each with two workers, from threads and from tasks, give the same mesh
     mesh = kuhnmesh(4, 2)
     M = fill(SMatrix{2,2}(Diagonal(SVector(400.0, 100.0))), length(mesh.x))
+    run() = adapt(mesh.x, mesh.cells, M; mesh.facets, mesh.facet_tags, threads = 2)
     out = Vector{Any}(undef, 2)
     Threads.@threads for i in 1:2
-        out[i] = adapt(mesh.x, mesh.cells, M; mesh.facets, mesh.facet_tags, threads = 2)
+        out[i] = run()
     end
-    @test out[1].x == out[2].x && out[1].cells == out[2].cells
+    append!(out, fetch.([Threads.@spawn run() for _ in 1:4]))
+    @test all(o -> o.x == out[1].x && o.cells == out[1].cells, out)
+    # a worker that fails ends the pass with the error, and the workspaces are serial again
+    a, _ = kuhnstate(2, 2)
+    wk = Workers(a, 3)
+    SimplexAdapt.vertexlists!(wk, a)
+    fail(ws, i, hint) = i == 5 ? error("a failing commit") : 0
+    @test_throws Exception SimplexAdapt.process!((ws, i) -> Int32(1), fail, wk, a)
+    @test all(ws -> ws.serial[], wk.ws)
 end
 
 @testset "several workers: boundary operations next to each other" begin

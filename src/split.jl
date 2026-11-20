@@ -104,20 +104,7 @@ function splitedges!(wk::Workers, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sq
         edges = longedges!(wk, a, ℓt, since)
         # the split and swap of an edge have bounds fixed for the pass: rejected on an unchanged shell, they are
         # rejected again
-        function prepare(ws, i)
-            (_, v, w, k) = edges[i]
-            t = rejectiontime(wk, v, w)
-            if untouched(a, v, w, t)                                 # no shell to build
-                rejected!(ws, a, v, w)
-                return zero(Int32)
-            end
-            isempty(shell!(ws.cavity, ws, a, v, w, k)) && return zero(Int32)
-            if isrejected(ws, a, t)
-                rejected!(ws, a, v, w)
-                return zero(Int32)
-            end
-            return ws.cavity[1]                                      # a hint that gives the same shell
-        end
+        prepare(ws, i) = prepareedge!(wk, ws, a, edges, i)
         function commit(ws, i, k)
             (ℓ, v, w, _) = edges[i]
             # Caplan Alg. 3.5 (lines 1–3) bounds the new edges by the shortest edge of the mesh, at least 1/2; here by
@@ -127,8 +114,7 @@ function splitedges!(wk::Workers, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sq
             splitedge!(ws, a, v, w, k; ℓmin, qmin = qlimit, fdof) && return 1
             # (Caplan Alg. 3.5, lines 23–25)
             swapout && ws.swapout[] && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k) && return 2
-            ws.deferred[] && return DEFER
-            rejected!(ws, a, v, w)
+            ws.deferred[] || rejected!(ws, a, v, w)
             return 0
         end
         n, s = process!(prepare, commit, wk, a; debug)
