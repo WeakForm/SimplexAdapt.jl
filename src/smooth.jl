@@ -36,19 +36,22 @@ function smoothvertex!(ws::Workspace, a::Adaptation{d,N,T}, p; ω = T(0.2), qmin
 end
 
 """
-    smoothvertices!(ws, a; ω = 0.2, qmin = 0.4, debug = false) -> number of moved vertices
+    smoothvertices!(wk, a; ω = 0.2, qmin = 0.4, debug = false) -> number of moved vertices
 
-One smoothing pass over all vertices (Caplan Alg. 3.1; see `smoothvertex!`). With `debug`, the state is checked after
-every move.
+One smoothing pass over all vertices (Caplan Alg. 3.1; see `smoothvertex!`), with the workers `wk` (or one workspace;
+see `process!`). With `debug`, the state is checked after every move.
 """
-function smoothvertices!(ws::Workspace, a::Adaptation{d,N,T}; ω = T(0.2), qmin = T(0.4), debug = false) where {d,N,T}
-    n = 0
-    for p in eachindex(a.x)
-        a.vcell[p] == 0 && continue
-        if smoothvertex!(ws, a, p; ω, qmin)
-            n += 1
-            debug && check(a)
-        end
+function smoothvertices!(wk::Workers, a::Adaptation{d,N,T}; ω = T(0.2), qmin = T(0.4), debug = false) where {d,N,T}
+    # the vertices of every worker (see `owner`), for several workers in an order scattered over the mesh
+    order = vertexlists!(wk, a)
+    function prepare(ws, i)
+        p = order[i]
+        (a.vcell[p] == 0 || a.frozen[p]) && return zero(Int32)
+        ws.serial[] || ball!(ws.cavity, ws, a, p)
+        return one(Int32)
     end
-    return n
+    commit(ws, i, _) = smoothvertex!(ws, a, order[i]; ω, qmin) ? 1 : 0
+    return first(process!(prepare, commit, wk, a; debug))
 end
+
+smoothvertices!(ws::Workspace, a::Adaptation; kwargs...) = smoothvertices!(Workers(ws), a; kwargs...)

@@ -84,7 +84,7 @@ function referencesplits!(ws, a::Adaptation{d}, ℓt; qmin, fdof = d == 4 ? sqrt
     qlimit = min(e.qmin, qmin)
     while true
         n = 0
-        for (ℓ, v, w, k) in SimplexAdapt.longedges!(ws, a, ℓt)
+        for (ℓ, v, w, k) in SimplexAdapt.longedges!(SimplexAdapt.Workers(ws), a, ℓt)
             if splitedge!(ws, a, v, w, k; ℓmin = ℓ > 2 ? 1 / 2 : sqrt(2) / 2, qmin = qlimit, fdof)
                 n += 1
             elseif ws.swapout[]
@@ -111,7 +111,8 @@ end
 
 @testset "swapout flag and allocations, d = $d" for d in 2:4
     a, ws = kuhnstate(2, d)
-    foreach(v -> sizehint!(v, 2length(v)), (a.cells, a.nbr, a.tag, a.x, a.M, a.bcell, a.geo, a.vcell, a.frozen))
+    foreach(v -> sizehint!(v, 2length(v)),
+            (a.cells, a.nbr, a.tag, a.x, a.M, a.bcell, a.geo, a.vcell, a.frozen, a.vtouch))
     common((v, w)) = intersect(surfaceset(a, v), surfaceset(a, w))
     # a split rejected for a short edge sets the flag; on a geometry Edge (d - 1 surfaces) the test is relaxed
     interior = first(e for e in alledges(a) if isempty(common(e)))

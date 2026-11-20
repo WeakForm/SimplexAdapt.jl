@@ -67,8 +67,24 @@ struct Workspace{d,N,T}
     set::Vector{Int32}                           # surface set of a new vertex
     candidates::Vector{Int32}                    # re-insertion vertices of a swap
     edges::Vector{Tuple{T,Int32,Int32,Int32}}    # (key, v, w, simplex containing (v, w)); key: a length or quality
-    rejected::Vector{Tuple{Int32,Int32,Int}}     # (v, w, time) of the edges a pass rejected (see `isrejected`)
-    vtouch::Vector{Int}                          # per vertex, the time of the last change of a simplex containing it
+    outbox::Vector{Vector{Tuple{T,Int32,Int32,Int32}}}   # such edges for each worker, by the owner of v (see `owner`)
+    rejected::Vector{Vector{Tuple{Int32,Int32,Int}}}     # (v, w, time) of the edges this worker rejected in the
+                                                 # current iteration of a pass, by the owner of v (see `nextrejected!`)
+    freecells::Vector{Int32}                     # the free simplex and vertex slots of this worker (see `newcell!`)
+    freeverts::Vector{Int32}
+    newsets::Vector{Vector{Int32}}               # surface sets a deferred split needs (see `edgegeo!`)
+    entries::Vector{Tuple{Int32,Int32,Int,Int,Int}}   # candidates of a round (see `process!`): (number, hint, time of
+                                                      # the preparation, first and last of its vertices in `reserved`)
+    reserved::Vector{Int32}                      # the vertices of the cavities of the candidates of a round
+    won::Vector{Bool}                            # per entry, whether it was selected (see `select!`)
+    carryat::Vector{Int32}                       # per entry not selected, its place in `carry`
+    ndeferred::Base.RefValue{Int}                # `carry` holds deferred candidates after this many entries
+    carry::Vector{Tuple{Int32,Int32,Int,Int,Int}}     # the candidates left to the next round, their vertices in `kept`
+    kept::Vector{Int32}
+    counts::Vector{Int}                          # operations of a pass by kind (see `process!`)
+    serial::Base.RefValue{Bool}                  # the worker runs alone: it may grow the mesh arrays and advance the
+                                                 # clock (see `newcell!`, `apply!`)
+    deferred::Base.RefValue{Bool}                # the last operation needs a serial step first (see `defer!`)
     uniform::Base.RefValue{Bool}                 # C has a single cell tag and no ghost
     applicable::Base.RefValue{Int32}             # p of the last valid evaluation, 0 if none
     swapout::Base.RefValue{Bool}                 # the last split or collapse was rejected by a test after which
@@ -81,13 +97,20 @@ function Workspace(a::Adaptation{d,N,T}) where {d,N,T}
                             T[], T[], SVector{N,Int32}[], Int32[], Tuple{NTuple{d,Int32},Int32,Int32}[],
                             Marks(), Int32[], Tuple{Int32,T,T}[], zeros(T, length(a.surfaces)),
                             zeros(T, length(a.surfaces)), Int32[], Int32[], Tuple{T,Int32,Int32,Int32}[],
-                            Tuple{Int32,Int32,Int}[], zeros(Int, length(a.x)), Ref(false), Ref(zero(Int32)), Ref(false),
-                            Ref(0))
+                            [Tuple{T,Int32,Int32,Int32}[]], [Tuple{Int32,Int32,Int}[]], Int32[], Int32[],
+                            Vector{Int32}[],
+                            Tuple{Int32,Int32,Int,Int,Int}[], Int32[], Bool[], Int32[], Ref(0),
+                            Tuple{Int32,Int32,Int,Int,Int}[], Int32[],
+                            zeros(Int, 3), Ref(true), Ref(false), Ref(false), Ref(zero(Int32)), Ref(false), Ref(0))
 end
 
 # reject a split or collapse at a test after which Caplan swaps the edge out instead (Alg. 3.4, lines 12–15, 18–21;
 # Alg. 3.5, lines 22–26): the passes read `ws.swapout`, which the operators clear on entry
 swapout!(ws::Workspace) = (ws.swapout[] = true; false)
+
+# reject an operation that a worker of a parallel round cannot complete without a serial step (more slots, a new
+# surface set); the round leaves its candidate to the next one (see `process!`)
+defer!(ws::Workspace) = (ws.deferred[] = true; false)
 
 """
     Insertion{T}
@@ -108,48 +131,68 @@ struct Insertion{T}
 end
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Slots: the only places where simplices and vertices are created and freed
+# Slots: the only places where simplices and vertices are created and freed. Every worker takes slots from its own
+# pool and returns them there, so that workers never share a free list; the mesh arrays grow only when a pool is empty
 
-# a slot for a new simplex (its contents are set by the caller)
-function newcell!(::Workspace{d,N,T}, a::Adaptation) where {d,N,T}
-    isempty(a.freecells) || return pop!(a.freecells)
-    push!(a.cells, zero(SVector{N,Int32}))
-    push!(a.nbr, zero(SVector{N,Int32}))
-    push!(a.tag, zero(Int32))
-    push!(a.quality, T(NaN))
-    push!(a.stamp, 0)
-    return Int32(length(a.cells))
+# n more free simplex slots for the worker; only serial code may grow the mesh arrays
+function growcells!(ws::Workspace{d,N,T}, a::Adaptation, n) where {d,N,T}
+    for _ in 1:n
+        push!(a.cells, setindex(zero(SVector{N,Int32}), FREE, 1))
+        push!(a.nbr, zero(SVector{N,Int32}))
+        push!(a.tag, zero(Int32))
+        push!(a.quality, T(NaN))
+        push!(a.stamp, 0)
+        push!(ws.freecells, length(a.cells))
+    end
+    return ws
 end
 
-function freecell!(::Workspace, a::Adaptation, k)
+# n more free vertex slots for the worker
+function growvertices!(ws::Workspace{d,N,T}, a::Adaptation, n) where {d,N,T}
+    for _ in 1:n
+        push!(a.x, zero(SVector{d,T}))
+        push!(a.M, zero(eltype(a.M)))
+        push!(a.detM, zero(T))
+        push!(a.bcell, zero(Int32))
+        push!(a.geo, one(Int32))
+        push!(a.vcell, zero(Int32))
+        push!(a.frozen, false)
+        push!(a.vtouch, 0)
+        push!(ws.freeverts, length(a.x))
+    end
+    return ws
+end
+
+# whether the worker can apply the star evaluated last: a worker of a parallel round must take the new simplices from
+# its pool, which then holds the slots of the cavity too
+hasroom(ws::Workspace) = ws.serial[] || length(ws.freecells) + length(ws.cavity) >= length(ws.star)
+
+# a slot for a new simplex (its contents are set by the caller)
+function newcell!(ws::Workspace, a::Adaptation)
+    isempty(ws.freecells) && growcells!(ws, a, 1)
+    return pop!(ws.freecells)
+end
+
+function freecell!(ws::Workspace, a::Adaptation, k)
     a.cells[k] = setindex(a.cells[k], FREE, 1)
-    push!(a.freecells, k)
+    push!(ws.freecells, k)
     return a
 end
 
 # the number `newvertex!` will return next
-nextvertex(::Workspace, a::Adaptation) = isempty(a.freeverts) ? Int32(length(a.x) + 1) : a.freeverts[end]
+nextvertex(ws::Workspace, a::Adaptation) = isempty(ws.freeverts) ? Int32(length(a.x) + 1) : ws.freeverts[end]
 
 # a new vertex; it is live once `apply!` has inserted a simplex containing it (until then, `vcell` is 0)
-function newvertex!(::Workspace, a::Adaptation, x, M, bcell, geo, frozen)
-    if isempty(a.freeverts)
-        push!(a.x, x)
-        push!(a.M, M)
-        push!(a.detM, det(M))
-        push!(a.bcell, bcell)
-        push!(a.geo, geo)
-        push!(a.vcell, 0)
-        push!(a.frozen, frozen)
-        return Int32(length(a.x))
-    end
-    v = pop!(a.freeverts)
+function newvertex!(ws::Workspace, a::Adaptation, x, M, bcell, geo, frozen)
+    isempty(ws.freeverts) && growvertices!(ws, a, 1)
+    v = pop!(ws.freeverts)
     a.x[v], a.M[v], a.detM[v], a.bcell[v], a.geo[v], a.vcell[v], a.frozen[v] = x, M, det(M), bcell, geo, 0, frozen
     return v
 end
 
-function freevertex!(::Workspace, a::Adaptation, v)
+function freevertex!(ws::Workspace, a::Adaptation, v)
     a.vcell[v] = 0
-    push!(a.freeverts, v)
+    push!(ws.freeverts, v)
     return a
 end
 
@@ -227,16 +270,17 @@ end
 # call f(ℓ, v, w, k) once for every edge (v, w), v < w, with its length ℓ and a simplex k containing it (f must not use
 # ws.ball or ws.vmarks), unless possible(l, L) is false for the end point lengths l <= L of the edge: then its length,
 # whose logarithmic mean is the expensive part, is not computed. With since >= 0, only the edges whose two end points
-# were touched after time since (a superset of the edges whose shell changed after it)
-function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation, since = -1) where {F,G}
-    for v in eachindex(a.x)
+# were touched after time since (a superset of the edges whose shell changed after it). Only the edges from the
+# vertices `vs`
+function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation, since = -1, vs = eachindex(a.x)) where {F,G}
+    for v in vs
         a.vcell[v] == 0 && continue
-        (since < 0 || ws.vtouch[v] > since) || continue         # only edges touched since then
+        (since < 0 || a.vtouch[v] > since) || continue         # only edges touched since then
         reset!(ws.vmarks, length(a.x))
         for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
             (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
             mark!(ws.vmarks, w)
-            (since < 0 || ws.vtouch[w] > since) || continue
+            (since < 0 || a.vtouch[w] > since) || continue
             l, L = endlengths(a.M[v], a.M[w], a.x[w] - a.x[v])
             possible(l, L) && f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
         end
@@ -274,23 +318,24 @@ end
 # ---------------------------------------------------------------------------------------------------------------------
 # Rejections remembered by a pass
 
-# the time of the rejection of the edge (v, w) among the first n entries of `ws.rejected`, sorted; -1 if it has none
-function rejectiontime(ws::Workspace, n, v, w)
-    j = searchsortedfirst(view(ws.rejected, 1:n), (v, w, 0))
-    return j <= n && ws.rejected[j][1] == v && ws.rejected[j][2] == w ? ws.rejected[j][3] : -1
+# the time of the rejection of the edge (v, w) among the first n entries of the list r of rejections (v, w, time),
+# sorted; -1 if it has none
+function rejectiontime(r, n, v, w)
+    j = searchsortedfirst(view(r, 1:n), (v, w, 0))
+    return j <= n && r[j][1] == v && r[j][2] == w ? r[j][3] : -1
 end
 
 """
-    untouched(ws, v, w, t) -> Bool
+    untouched(a, v, w, t) -> Bool
 
 Whether the edge `(v, w)`, rejected at time `t >= 0`, provably has an unchanged shell since then, without building
-it: every change of a simplex touches all its vertices (`ws.vtouch`, set with the stamps), so a simplex of the shell
+it: every change of a simplex touches all its vertices (`a.vtouch`, set with the stamps), so a simplex of the shell
 stamped after `t` would have touched both `v` and `w` after `t`. A simplex removed from the shell does too: `v` and `w`
 stay on the boundary of its cavity, so the outer simplices there, and the new ones, are touched. For that reason the
 edge also still exists. Valid only within a pass that removes no vertices (the split and swap passes): a removed
 vertex lies inside its cavity and is not touched.
 """
-untouched(ws::Workspace, v, w, t) = t >= 0 && (ws.vtouch[v] <= t || ws.vtouch[w] <= t)
+untouched(a::Adaptation, v, w, t) = t >= 0 && (a.vtouch[v] <= t || a.vtouch[w] <= t)
 
 """
     isrejected(ws, a, t) -> Bool
@@ -303,13 +348,16 @@ see `isunique`), whose replacement stamps the simplex of `C` next to them.
 """
 isrejected(ws::Workspace, a::Adaptation, t) = t >= 0 && all(k -> a.stamp[k] <= t, ws.cavity)
 
-# record that the operation on the edge (v, w) is rejected now
-rejected!(ws::Workspace, a::Adaptation, v, w) = push!(ws.rejected, (Int32(v), Int32(w), a.clock[]))
+# the worker of n that owns vertex v: it lists the candidate edges (v, w), v < w, of a pass and keeps their rejections
+owner(v, n) = (v - 1) % n + 1
 
-# merge the rejections recorded after the first n (sorted) entries into them, sorted for `rejectiontime`, keeping the
-# latest entry of every edge (edges not listed in an iteration keep their rejection)
-function nextrejected!(ws::Workspace, n)
-    r = ws.rejected
+# record that the operation on the edge (v, w) is rejected now
+rejected!(ws::Workspace, a::Adaptation, v, w) =
+    push!(ws.rejected[owner(v, length(ws.rejected))], (Int32(v), Int32(w), a.clock[]))
+
+# merge the rejections after the first n (sorted) entries of the list r into them, sorted for `rejectiontime`, keeping
+# the latest entry of every edge (edges not listed in an iteration keep their rejection)
+function nextrejected!(r::Vector{Tuple{Int32,Int32,Int}}, n)
     m = length(r) - n
     sort!(view(r, n+1:n+m); alg = QuickSort)
     for t in n+1:n+m                                 # a copy of the new entries past the end
@@ -562,18 +610,8 @@ end
 # ---------------------------------------------------------------------------------------------------------------------
 # Application
 
-# `ws.vtouch` covers every vertex slot (vertices may have been added since the last change seen by this workspace)
-function growvtouch!(ws::Workspace, a::Adaptation)
-    l = length(ws.vtouch)
-    if l < length(a.x)
-        resize!(ws.vtouch, length(a.x))
-        fill!(view(ws.vtouch, l+1:length(a.x)), 0)
-    end
-    return ws
-end
-
 # every vertex of the simplex c, which changed at time t, is touched at t (the ghost vertex is not a slot)
-touch!(ws::Workspace, c, t) = foreach(v -> v == 0 || (ws.vtouch[v] = t), c)
+touch!(a::Adaptation, c, t) = foreach(v -> v == 0 || (a.vtouch[v] = t), c)
 
 """
     apply!(ws, a, p)
@@ -586,8 +624,7 @@ metric of `p` are left to the caller. The new simplices and the outer simplices 
 function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
     ws.applicable[] == p || error("apply! needs a valid evaluation of the insertion of vertex $p")
     ws.applicable[] = 0
-    t = a.clock[] += 1
-    growvtouch!(ws, a)
+    t = ws.serial[] ? (a.clock[] += 1) : a.clock[]             # a round has one time (see `process!`)
     # vertices inside C: on no facet of ∂C
     reset!(ws.vmarks, length(a.x))
     for f in ws.boundary, v in deleteat(a.cells[f.k], f.i)
@@ -613,14 +650,14 @@ function apply!(ws::Workspace{d,N}, a::Adaptation, p) where {d,N}
         a.tag[k] = ws.startag[j]
         a.quality[k] = ws.starquality[j]
         a.stamp[k] = t
-        touch!(ws, c, t)
+        touch!(a, c, t)
         a.nbr[k] = map(r -> r < 0 ? ws.slots[-r] : ws.boundary[r].o, ws.starnbr[j])
         for r in ws.starnbr[j]
             r > 0 || continue
             f = ws.boundary[r]
             a.nbr[f.o] = setindex(a.nbr[f.o], k, f.m)
             a.stamp[f.o] = t                                        # a neighbor replaced
-            touch!(ws, a.cells[f.o], t)
+            touch!(a, a.cells[f.o], t)
         end
         isghost(c) || foreach(v -> a.vcell[v] = k, c)
     end
@@ -639,12 +676,11 @@ function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
     ws.applicable[] = 0
     a.x[p], a.M[p], a.detM[p], a.bcell[p] = x, M, det(M), k
-    t = a.clock[] += 1
-    growvtouch!(ws, a)
+    t = ws.serial[] ? (a.clock[] += 1) : a.clock[]             # a round has one time (see `process!`)
     for l in ball!(ws.ball, ws, a, p)
         isghost(a.cells[l]) || (a.quality[l] = cellquality(a, a.cells[l]))
         a.stamp[l] = t
-        touch!(ws, a.cells[l], t)
+        touch!(a, a.cells[l], t)
     end
     return a
 end

@@ -52,7 +52,7 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   with `@simd`, which lets the compiler reorder and fuse the sum differently per call site, so the edge length and
   quality kernels use `quadratic`, which sums in a fixed order. The 3 × 3 determinant of StaticArrays still uses `dot`,
   so `check` compares cached values with a relative tolerance.
-- Single-threaded until the roadmap item "Parallel adaptation". Do not add locks or atomics before then.
+- Threads only through the rounds of `process!` (see "Parallel adaptation") and `foreachworker`; no locks or atomics.
 
 ## Acceptance gates
 
@@ -173,6 +173,10 @@ comment as `(Caplan eq. 2.17)`.
 - Geometric fidelity is checked by conservation (volume per cell tag, measure per surface), not by projection onto
   the geometry; cavities of one cell tag without ghosts skip it, since a visible star fills them exactly. A star that
   would turn a ghost into a real simplex (`p` beyond the boundary) is rejected.
+- With several workers, a pass processes its candidates in rounds (see "Parallel adaptation"): in classes of the sort
+  key, scattered within a class, each round on the mesh as it was at its start, and the candidates whose cavities
+  overlap that of an earlier selected one later. The order of Alg. 3.2, 3.4 and 3.5 (worst or longest first) holds
+  between classes only.
 - A star whose facets cannot be matched (`connect!`, the cache rule of p. 49) is rejected and counted in
   `Workspace.inconsistent`, not raised as an error: it cannot occur in a valid state after Proposition 1, so tests
   require the count to stay zero, but a bug must not abort an adaptation.
@@ -180,13 +184,14 @@ comment as `(Caplan eq. 2.17)`.
 ## Data layout
 
 `Adaptation{d,N,T}` (internal, `N = d + 1`) holds the working mesh. Removed items are tombstoned and their slots reused
-through free lists; output compacts and renumbers.
+through the free lists of the workers; output compacts and renumbers.
 
 - **Vertices:** `x::Vector{SVector{d,T}}`, `M::Vector{SMatrix{d,d,T}}` (the metric), `detM::Vector{T}` (its
   determinant, which selects the element metric, Caplan eq. 2.14), `bcell::Vector{Int32}` (the background simplex
   containing the vertex), `geo::Vector{Int32}` (geometric classification, see "Boundaries"), `vcell::Vector{Int32}`
-  (one incident real simplex, the entry point for ball searches), `frozen::BitVector` (vertices no operator may move
-  or remove). Vertex 0 is the virtual ghost vertex.
+  (one incident real simplex, the entry point for ball searches), `frozen::Vector{Bool}` (vertices no operator may
+  move or remove; not a `BitVector`, whose flags share words that workers would write concurrently),
+  `vtouch::Vector{Int}` (see "Stamps"). Vertex 0 is the virtual ghost vertex.
 - **Background:** the input coordinates, simplices and neighbors, and `logM`, the logarithms of the input metrics, so
   that interpolation is a weighted sum. Never modified.
 - **Simplices:** `cells::Vector{SVector{N,Int32}}`; `nbr::Vector{SVector{N,Int32}}`, the neighbor opposite each local
@@ -194,15 +199,15 @@ through free lists; output compacts and renumbers.
   `quality::Vector{T}`, the quality of real simplices (Caplan eqs. 2.14, 2.17; NaN for ghosts), which every pass reads.
   `cells[k][1] == -1` marks a free slot.
 - **Stamps:** `stamp::Vector{Int}`, per simplex slot the time of its last change: filled, a neighbor replaced or a
-  vertex moved; time is `clock`, the number of mesh changes (`apply!`, `relocate!`). A pass remembers the edges whose
-  operation it rejected, with the time (`Workspace.rejected`, kept over the iterations of the pass, one entry per
-  edge), and skips them while no simplex of their cavity has a later stamp: the evaluation depends only on the
-  simplices of the cavity, their vertices and the outer simplices of its boundary, and the acceptance bounds of a pass
-  never widen (see `isrejected`). `Workspace.vtouch` holds per vertex the time of the last change of a simplex
-  containing it, set together with the stamps. In a pass that removes no vertices (split and swap passes), an edge
-  rejected at time `t` with an end point not touched since `t` still exists and has an unchanged shell (`untouched`),
-  so its shell is not built; and the active list of a pass (see the deviations) lists only edges with both end points
-  touched since the previous iteration began.
+  vertex moved; time is `clock`, the number of mesh changes (`apply!`, `relocate!`; with several workers, of rounds).
+  A pass remembers the edges whose operation it rejected, with the time (`Workers.rejected`, kept over the iterations
+  of the pass, one entry per edge, a list per owner of the edge), and skips them while no simplex of their cavity has a
+  later stamp: the evaluation depends only on the simplices of the cavity, their vertices and the outer simplices of
+  its boundary, and the acceptance bounds of a pass never widen (see `isrejected`). `vtouch` holds per vertex the time
+  of the last change of a simplex containing it, set together with the stamps. In a pass that removes no vertices
+  (split and swap passes), an edge rejected at time `t` with an end point not touched since `t` still exists and has
+  an unchanged shell (`untouched`), so its shell is not built; and the active list of a pass (see the deviations)
+  lists only edges with both end points touched since the previous iteration began.
 - **Orientation:** the closed mesh is consistently oriented: two simplices sharing a facet induce opposite
   orientations on it. Real simplices have positive volume. A ghost on the facet opposite local vertex `i` of a real
   simplex `κ` is `κ` with `vᵢ` replaced by 0 and the two other vertices of lowest local index swapped (an odd
@@ -210,13 +215,46 @@ through free lists; output compacts and renumbers.
   by `p`; this keeps the orientation consistent without any case for ghosts, and a new real simplex is valid iff its
   volume is positive (visibility).
 - **Scratch:** cavity, cavity boundary, inserted star, ball of `p` and edge lists live in a `Workspace`, one per
-  (future) worker, passed explicitly to every kernel and operator; nothing scratch is stored in `Adaptation`. Visited
-  marks are epoch stamps (`Marks`), so nothing is cleared between operations. Slots are created and freed only through
-  `newcell!`, `newvertex!`, `freecell!` and `freevertex!`, so that per-worker slot pools can replace the shared free
-  lists. A mesh change goes only through `apply!` (topology) or `relocate!` (smoothing), each after a valid
-  `evaluate` of the same re-insertion vertex.
+  worker, passed explicitly to every kernel and operator; nothing scratch is stored in `Adaptation`. `Workers` holds
+  the workspaces and the state of a pass shared by them (candidate lists, rejections). Visited marks are epoch stamps
+  (`Marks`), so nothing is cleared between operations. Slots are created and freed only through `newcell!`,
+  `newvertex!`, `freecell!` and `freevertex!`, from and to the free slots of the worker (`Workspace.freecells`,
+  `freeverts`); a worker alone (`Workspace.serial`) grows the mesh arrays when its pool is empty, the workers of a
+  round only take slots their pools hold. A mesh change goes only through `apply!` (topology) or `relocate!`
+  (smoothing), each after a valid `evaluate` of the same re-insertion vertex.
 - **Tags through operators:** each facet of `∂C` belongs to exactly one simplex of `C`, and the simplex inserted on it
   inherits that simplex's tag. This one rule carries cell tags and boundary tags (via ghosts) through every operator.
+
+## Parallel adaptation
+
+`adapt(...; threads)` runs every pass with `threads` workers (by default the number of Julia threads). The design keeps
+the operators unchanged and serial; only the order in which a pass processes its candidates changes (`process!`):
+
+- **Lists:** the worker `(v - 1) % nw + 1` owns vertex `v` (`owner`). It lists the candidate edges `(v, w)`, `v < w`, of
+  a pass (from the balls of its vertices, or sent to it by the workers scanning the simplices) and keeps their
+  rejections. One worker sorts its list by the key of the pass, as the serial schedule; several sort by classes of the
+  key (lengths in factors `2^¼`, qualities in steps of 0.05) and within a class by a hash of the edge (`scatter!`), so
+  that the candidates of a round are spread over the mesh.
+- **Rounds:** a round takes the candidates left by the last one and new ones from the lists in turn, up to `ROUNDSIZE`
+  per worker. The workers prepare them concurrently on the mesh as it is at the start of the round (the filters of the
+  pass, and the vertices of the cavity); a serial step selects in order those whose cavities share no vertex with that
+  of a candidate selected before; the workers commit the selected ones concurrently, in equal shares. A candidate that
+  is not selected keeps its preparation for the next round while no vertex of its cavity has been touched.
+- **Why the commits do not interfere:** selected cavities share no vertex. An outer simplex of `∂C` has `d ≥ 2`
+  vertices in `C`, so it is neither in another cavity nor an outer simplex of one. An outer ghost behind a facet
+  through the ghost vertex has only `d - 1` real vertices there: two cavities could share it in 2D, so in 2D a cavity
+  also lists the vertices of the ghosts next to its own ghosts; an operation reads and writes only
+  its cavity, the outer simplices (neighbors, stamps, the vertex number opposite `∂C`) and the vertices of its cavity.
+  The one location two commits may write is `vtouch` of the vertex of an outer simplex opposite `∂C`, both with the
+  time of the round. New simplices and vertices come from the pools of the committing worker; an operation that needs
+  more slots or a surface set not interned yet is deferred to the next round (`defer!`), after a serial step that
+  provides them.
+- **Time:** every change of a round has the time of the round (`clock` advances once per round), rejections made in the
+  preparation that of the round before. Within a round, no two changes touch the same cavity, so `isrejected` and
+  `untouched` keep their meaning.
+- **Determinism:** the result depends on the number of workers, not on the number of threads or their timing. One
+  worker processes the candidates one after the other, in the order of the serial schedule, with the same result as
+  before the parallel passes.
 
 ## Invariants
 
@@ -265,9 +303,10 @@ through free lists; output compacts and renumbers.
   `cells` and `facets` vectors of `SVector`s or matrices of vertex numbers, `metric` one symmetric positive definite
   `d × d` matrix (`SMatrix` or `Matrix`) per vertex, `frozen` a mask or vertex numbers. The output holds vectors of
   `SVector`s, `Int32` vertex numbers and tags, the metric interpolated at the output vertices and `stats`
-  (`AdaptStats`: time, operations, swapouts and cells of every pass). `kwargs` are those of `adapt!`: `ℓ0`, `fdof`,
-  `swapout`, `qsplit`, `qcollapse`, `ℓmax`, `debug`. Type-stable for `SVector` input. Planned: `project` for curved
-  boundaries (roadmap item 7).
+  (`AdaptStats`: time, operations, swapouts and cells of every pass). `threads` is the number of workers (see
+  "Parallel adaptation"). `kwargs` are those of `adapt!`: `ℓ0`, `fdof`, `swapout`, `qsplit`, `qcollapse`, `ℓmax`,
+  `debug`. Type-stable for `SVector` input. Planned: `project` for curved
+  boundaries (roadmap item 8).
 - `check(x, cells; cell_tags, facets, facet_tags)`: validity of an input or output mesh.
 - Metric utilities: `implied_metric(x, cells)`, `limit_metric(M, Mimplied; href)` (Alg. 3.7). Planned:
   `optimal_metric(H, vol, complexity; p)` (`L^p`-optimal metric from vertex Hessians), `scale_metric` (to a target
@@ -335,5 +374,7 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
-7. Later, by demand: curved boundaries through `project`, parallel adaptation (partitioned, interfaces frozen and
-   shifted, after Loseille), moving space-time domains.
+7. **Parallel adaptation** (in progress): rounds of non-overlapping cavities instead of partitions with frozen
+   interfaces (after Loseille): the 4D inputs of the moving-front problem have about 20 pentatopes per vertex, so a part
+   per thread would be only a few vertices wide, and most cavities would cross an interface.
+8. Later, by demand: curved boundaries through `project`, moving space-time domains.

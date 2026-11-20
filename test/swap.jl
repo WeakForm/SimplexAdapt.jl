@@ -51,7 +51,7 @@ end
 function swapallocations(ws, a)
     (; ℓmin, ℓmax) = extremes(a)
     v, w = firstswap(ws, a, ℓmin, ℓmax)
-    foreach(x -> sizehint!(x, length(x) + 100), (a.cells, a.nbr, a.tag, a.freecells))
+    foreach(x -> sizehint!(x, length(x) + 100), (a.cells, a.nbr, a.tag, ws.freecells))
     q0 = shellquality(ws, a, v, w)
     n = @allocated swapedge!(ws, a, v, w, q0, ℓmin, ℓmax)
     swapped = isempty(shell!(ws.cavity, ws, a, v, w))
@@ -162,7 +162,7 @@ function referenceswaps!(ws, a, qt, maxiter)
     for _ in 1:maxiter
         (; ℓmin, ℓmax) = extremes(a)
         n = 0
-        for (_, v, w, k) in SimplexAdapt.badedges!(ws, a, qt)
+        for (_, v, w, k) in SimplexAdapt.badedges!(SimplexAdapt.Workers(ws), a, qt)
             isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
             q0 = worstquality(a, ws.cavity)
             q0 > qt || (n += swapedge!(ws, a, v, w, q0, ℓmin, ℓmax, ws.cavity[1]))
@@ -202,20 +202,21 @@ end
     a, ws = poorstate(d)
     (; ℓmin, ℓmax) = extremes(a)
     remembered(v, w) = !isempty(shell!(ws.cavity, ws, a, v, w)) &&
-                       SimplexAdapt.isrejected(ws, a, SimplexAdapt.rejectiontime(ws, 1, v, w))
+                       SimplexAdapt.isrejected(ws, a, SimplexAdapt.rejectiontime(ws.rejected[1], 1, v, w))
     # the cheap test of `untouched` is never true where the full test on the shell is false
-    touched(v, w) = !SimplexAdapt.untouched(ws, v, w, SimplexAdapt.rejectiontime(ws, 1, v, w))
+    touched(v, w) = !SimplexAdapt.untouched(a, v, w, SimplexAdapt.rejectiontime(ws.rejected[1], 1, v, w))
     touchsafe(v, w) = touched(v, w) || remembered(v, w)
     function remember(v, w)
-        empty!(ws.rejected)
+        empty!(ws.rejected[1])
         SimplexAdapt.rejected!(ws, a, v, w)
-        SimplexAdapt.nextrejected!(ws, 0)
+        SimplexAdapt.nextrejected!(ws.rejected[1], 0)
     end
     v, w = first(e for e in alledges(a) if !swapedge!(ws, a, e..., shellquality(ws, a, e...), ℓmin, ℓmax))
     remember(v, w)
-    @test SimplexAdapt.rejectiontime(ws, 0, v, w) == -1 && !remembered(first(e for e in alledges(a) if e != (v, w))...)
+    @test SimplexAdapt.rejectiontime(ws.rejected[1], 0, v, w) == -1 &&
+          !remembered(first(e for e in alledges(a) if e != (v, w))...)
     @test remembered(v, w)
-    @test SimplexAdapt.untouched(ws, v, w, SimplexAdapt.rejectiontime(ws, 1, v, w))    # nothing changed since
+    @test SimplexAdapt.untouched(a, v, w, SimplexAdapt.rejectiontime(ws.rejected[1], 1, v, w))    # nothing changed since
     shellvertices = unique(p for k in ws.cavity for p in a.cells[k] if p != 0)
     p = shellvertices[1]                                     # a move (here to the same place) of a vertex of it
     ball!(ws.cavity, ws, a, p)
@@ -240,6 +241,6 @@ end
     a, ws = kuhnstate(d == 4 ? 1 : 2, d, rotatedmetric(d, d == 4 ? 1.0 : 0.5, 2, 6))
     adapt!(ws, a; debug = true)
     @test all(enumerate(a.cells)) do (k, c)
-        isfree(c) || all(v -> v == 0 || ws.vtouch[v] >= a.stamp[k], c)
+        isfree(c) || all(v -> v == 0 || a.vtouch[v] >= a.stamp[k], c)
     end
 end

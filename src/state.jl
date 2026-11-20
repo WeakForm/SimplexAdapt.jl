@@ -19,15 +19,14 @@ struct Adaptation{d,N,T,L}
     bcell::Vector{Int32}
     geo::Vector{Int32}
     vcell::Vector{Int32}
-    frozen::BitVector
+    frozen::Vector{Bool}             # not a BitVector: workers set the flags of different vertices concurrently
     cells::Vector{SVector{N,Int32}}
     nbr::Vector{SVector{N,Int32}}
     tag::Vector{Int32}
     quality::Vector{T}               # quality of the real simplex in a slot (see `cellquality`), NaN for a ghost
     stamp::Vector{Int}               # time of the last change of a simplex slot (see "Data layout")
     clock::Base.RefValue{Int}        # number of mesh changes so far: the time of the last one
-    freecells::Vector{Int32}
-    freeverts::Vector{Int32}
+    vtouch::Vector{Int}              # per vertex slot, the time of the last change of a simplex containing it
     surfaces::Vector{Tuple{Int32,Int32}}
     geosets::Vector{Vector{Int32}}
     bx::Vector{SVector{d,T}}
@@ -45,24 +44,47 @@ facet(c, i) = sort(deleteat(c, i))
 # swap local positions i and j
 swapat(c, i, j) = setindex(setindex(c, c[j], i), c[i], j)
 
-# for every simplex and local vertex the simplex sharing the opposite facet, 0 if none
+# for every simplex and local vertex the simplex sharing the opposite facet, 0 if none. The facets go to buckets by a
+# hash of their vertex sets, and are matched within each bucket, which is small enough to be sorted in cache
 function neighbors(cells::AbstractVector{SVector{N,Int32}}, live = trues(length(cells))) where {N}
-    fs = sort!([(Tuple(facet(c, i)), Int32(k), Int8(i)) for (k, c) in enumerate(cells) if live[k] for i in 1:N])
-    nbr = zeros(SVector{N,Int32}, length(cells))
-    j = 1
-    while j <= length(fs)
-        if j < length(fs) && fs[j+1][1] == fs[j][1]
-            j + 1 < length(fs) && fs[j+2][1] == fs[j][1] &&
-                throw(ArgumentError("non-conforming mesh: the facet $(fs[j][1]) is shared by more than two simplices"))
-            (_, k, i), (_, l, m) = fs[j], fs[j+1]
-            nbr[k] = setindex(nbr[k], l, i)
-            nbr[l] = setindex(nbr[l], k, m)
-            j += 2
-        else
-            j += 1
+    nb = nextpow(2, max(1, N * length(cells) ÷ 1024))
+    bucket(c, i) = facethash(Tuple(facet(c, i))) & (nb - 1) + 1
+    start = zeros(Int, nb + 1)                       # the facets of bucket b are ids[start[b]:start[b+1]-1]
+    for (k, c) in enumerate(cells), i in 1:N
+        live[k] && (start[bucket(c, i)+1] += 1)
+    end
+    start[1] = 1
+    cumsum!(start, start)
+    ids = Vector{Int}(undef, start[end] - 1)         # facet i of simplex k is (k - 1) N + i
+    next = start[1:nb]
+    for (k, c) in enumerate(cells), i in 1:N
+        live[k] || continue
+        b = bucket(c, i)
+        ids[next[b]] = (k - 1) * N + i
+        next[b] += 1
+    end
+    flat = zeros(Int32, N * length(cells))           # the neighbor across every facet
+    fs = Tuple{NTuple{N - 1,Int32},Int}[]
+    for b in 1:nb
+        empty!(fs)
+        for f in view(ids, start[b]:start[b+1]-1)
+            push!(fs, (Tuple(facet(cells[(f - 1) ÷ N + 1], (f - 1) % N + 1)), f))
+        end
+        sort!(fs)
+        j = 1
+        while j <= length(fs)
+            if j < length(fs) && fs[j+1][1] == fs[j][1]
+                j + 1 < length(fs) && fs[j+2][1] == fs[j][1] && throw(ArgumentError(
+                    "non-conforming mesh: the facet $(fs[j][1]) is shared by more than two simplices"))
+                f, g = fs[j][2], fs[j+1][2]
+                flat[f], flat[g] = (g - 1) ÷ N + 1, (f - 1) ÷ N + 1
+                j += 2
+            else
+                j += 1
+            end
         end
     end
-    return nbr
+    return [SVector{N,Int32}(ntuple(i -> flat[(k - 1) * N + i], Val(N))) for k in eachindex(cells)]
 end
 
 """
@@ -126,8 +148,8 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
     fixed .|= length.(sets) .>= d
 
     # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
-    a = Adaptation{d,N,T,d * d}(collect(x), M, det.(M), copy(vcell), geo, vcell, fixed, cs, nbr, tag,
-                                fill(T(NaN), length(cs)), zeros(Int, length(cs)), Ref(0), Int32[], Int32[], surfaces,
+    a = Adaptation{d,N,T,d * d}(collect(x), M, det.(M), copy(vcell), geo, vcell, Vector{Bool}(fixed), cs, nbr, tag,
+                                fill(T(NaN), length(cs)), zeros(Int, length(cs)), Ref(0), zeros(Int, nv), surfaces,
                                 geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
     for k in eachindex(rc)
         a.quality[k] = cellquality(a, cs[k])

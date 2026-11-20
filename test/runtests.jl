@@ -120,4 +120,5 @@ end
     include("collapse.jl")
     include("swap.jl")
     include("adapt.jl")
+    include("parallel.jl")
 end

@@ -52,83 +52,105 @@ function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓma
     best == 0 && return false                                       # (Caplan Alg. 3.3, line 23)
     # the workspace holds the star evaluated last: that of the best vertex is rebuilt unless it was the last
     ws.applicable[] == best || evaluate(ws, a, best, a.x[best], a.M[best])
+    hasroom(ws) || return defer!(ws)
     apply!(ws, a, best)                                             # (Caplan Alg. 3.3, line 25)
     return true
 end
 
 # the edges of the simplices of quality at most qt, each once as (q, v, w, k) with the worst quality q of those
 # simplices (that of its shell) and one of them, k, worst first: the candidates of Caplan Alg. 3.2 (lines 2–6) without
-# visiting every edge; with since >= 0, only the edges whose two end points were touched after that time
-function badedges!(ws::Workspace{d,N}, a::Adaptation, qt, since = -1) where {d,N}
-    edges = empty!(ws.edges)
-    for (k, c) in enumerate(a.cells)
-        (isfree(c) || isghost(c)) && continue
-        q = a.quality[k]
-        q > qt && continue
-        for j in 2:N, i in 1:j-1
-            (since < 0 || (ws.vtouch[c[i]] > since && ws.vtouch[c[j]] > since)) || continue
-            push!(edges, (q, minmax(c[i], c[j])..., Int32(k)))
+# visiting every edge; with since >= 0, only the edges whose two end points were touched after that time. Every worker
+# sends the edges of a part of the simplices to the owners of their lower vertices, which list them (see `candidates!`)
+function badedges!(wk::Workers{d,N}, a::Adaptation, qt, since = -1) where {d,N}
+    nw = length(wk.ws)
+    foreachworker(wk) do w
+        nw == 1 ? empty!(wk.ws[w].edges) : foreach(empty!, wk.ws[w].outbox)   # one worker lists the edges itself
+        for k in chunk(w, length(a.cells), nw)
+            c = a.cells[k]
+            (isfree(c) || isghost(c)) && continue
+            q = a.quality[k]
+            q > qt && continue
+            for j in 2:N, i in 1:j-1
+                (since < 0 || (a.vtouch[c[i]] > since && a.vtouch[c[j]] > since)) || continue
+                v, u = minmax(c[i], c[j])
+                push!(nw == 1 ? wk.ws[w].edges : wk.ws[w].outbox[owner(v, nw)], (q, v, u, Int32(k)))
+            end
         end
     end
-    sort!(edges; alg = QuickSort, by = e -> (e[2], e[3], e[1]))
-    n = 0
-    for e in edges                                   # the first entry of every edge is its worst
-        n > 0 && edges[n][2] == e[2] && edges[n][3] == e[3] && continue
-        edges[n+=1] = e
+    foreachworker(wk) do w
+        edges = wk.ws[w].edges
+        nw == 1 || (empty!(edges); foreach(ws -> append!(edges, ws.outbox[w]), wk.ws))
+        sort!(edges; alg = QuickSort, by = e -> (e[2], e[3], e[1]))
+        n = 0
+        for e in edges                               # the first entry of every edge is its worst
+            n > 0 && edges[n][2] == e[2] && edges[n][3] == e[3] && continue
+            edges[n+=1] = e
+        end
+        resize!(edges, n)
     end
-    return sort!(resize!(edges, n); alg = QuickSort)
+    return candidates!(wk, false, q -> floor(Int, 20q))                        # classes of 0.05
 end
 
 """
-    swapedges!(ws, a, qt; maxiter = typemax(Int), debug = false) -> number of swaps
+    swapedges!(wk, a, qt; maxiter = typemax(Int), debug = false) -> number of swaps
 
 Swap the edges whose shell has a simplex of quality at most `qt`, each with the worst quality of its shell as `q0`
 raised by the factor `SWAPIMPROVE` (see `swapedge!`; Caplan Alg. 3.2), those of the worst simplices first, until an
 iteration swaps nothing or for `maxiter` iterations (Caplan p. 53: until no change for `qt = 0.4`, five iterations for
-`qt = 0.8`). The edge length range of the mesh is taken at the start of every iteration and never widens, so a shell
-whose swap was rejected is not evaluated again until it changes (see `isrejected`). After the first iteration, only the
-edges touched since the previous iteration began are listed, so an edge whose shell changes during an iteration waits
-for the next one. With `debug`, the state is checked after every swap.
+`qt = 0.8`), with the workers `wk` (or one workspace; see `process!`). The edge length range of the mesh is taken at
+the start of every iteration and never widens, so a shell whose swap was rejected is not evaluated again until it
+changes (see `isrejected`). After the first iteration, only the edges touched since the previous iteration began are
+listed, so an edge whose shell changes during an iteration waits for the next one. With `debug`, the state is checked
+after every swap.
 """
-function swapedges!(ws::Workspace, a::Adaptation{d,N,T}, qt; maxiter = typemax(Int), debug = false) where {d,N,T}
+function swapedges!(wk::Workers, a::Adaptation{d,N,T}, qt; maxiter = typemax(Int), debug = false) where {d,N,T}
     total = 0
-    empty!(ws.rejected)
-    growvtouch!(ws, a)
+    forget!(wk)
     ℓmin, ℓmax, extreme = T(Inf), zero(T), true
     since, iteration = -1, a.clock[]
     for _ in 1:maxiter
         # (Caplan Alg. 3.3, lines 1–2), O(n): a swap removes only its edge and creates edges within the range, so the
         # range changes only if a swap removed an edge of extreme length
-        extreme && ((; ℓmin, ℓmax) = extremes(a))
-        n, old, extreme = 0, length(ws.rejected), false
-        for (_, v, w, k) in badedges!(ws, a, qt, since)
-            # a shell unchanged since its swap was rejected: q0 is the same and the length range only narrows
-            t = rejectiontime(ws, old, v, w)
-            if untouched(ws, v, w, t)                               # no shell to build
+        extreme && ((; ℓmin, ℓmax) = extremes(wk, a))
+        range = (ℓmin, ℓmax)
+        edges = badedges!(wk, a, qt, since)
+        # a shell unchanged since its swap was rejected: q0 is the same and the length range only narrows
+        function prepare(ws, i)
+            (_, v, w, k) = edges[i]
+            t = rejectiontime(wk, v, w)
+            if untouched(a, v, w, t)                                 # no shell to build
                 rejected!(ws, a, v, w)
-                continue
+                return zero(Int32)
             end
             # earlier swaps may have removed the edge (empty shell) or changed its shell
-            isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
+            isempty(shell!(ws.cavity, ws, a, v, w, k)) && return zero(Int32)
             if isrejected(ws, a, t)
                 rejected!(ws, a, v, w)
-                continue
+                return zero(Int32)
             end
+            return ws.cavity[1]
+        end
+        function commit(ws, i, k)
+            (_, v, w, _) = edges[i]
+            ws.serial[] || shell!(ws.cavity, ws, a, v, w, k)        # a worker of a round prepared other shells since
             q0 = worstquality(a, ws.cavity)                         # (Caplan Alg. 3.2, line 4)
-            q0 > qt && continue                                     # (Caplan Alg. 3.2, line 5)
-            if !swapshell!(ws, a, v, w, q0, ℓmin, ℓmax, SWAPIMPROVE)
+            q0 > qt && return 0                                     # (Caplan Alg. 3.2, line 5)
+            if !swapshell!(ws, a, v, w, q0, range..., SWAPIMPROVE)
+                ws.deferred[] && return DEFER
                 rejected!(ws, a, v, w)
-                continue
+                return 0
             end
             ℓ = edgelength(a.M[v], a.M[w], a.x[w] - a.x[v])
-            extreme |= ℓ == ℓmin || ℓ == ℓmax
-            n += 1
-            debug && check(a)
+            return ℓ == range[1] || ℓ == range[2] ? 2 : 1           # 2: an edge of extreme length
         end
-        nextrejected!(ws, old)
-        total += n
-        n == 0 && break
+        n, nextreme = process!(prepare, commit, wk, a; debug)
+        nextrejected!(wk)
+        extreme = nextreme > 0
+        total += n + nextreme
+        n + nextreme == 0 && break
         since, iteration = iteration, a.clock[]
     end
     return total
 end
+
+swapedges!(ws::Workspace, a::Adaptation, qt; kwargs...) = swapedges!(Workers(ws), a, qt; kwargs...)

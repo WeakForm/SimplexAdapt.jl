@@ -88,6 +88,8 @@ simplices of good quality in it. Its metric is the input metric interpolated at 
   boundary of every tag must be planar (piecewise planar boundaries need a tag per plane).
 - `frozen`: vertices that are neither moved nor removed (a mask or vertex numbers). Vertices on `d` or more surfaces
   (boundary tags and interfaces), such as the corners of a box, are always kept.
+- `threads`: the number of workers, by default the number of Julia threads. The result is deterministic for a fixed
+  number of workers, and depends on it.
 - `kwargs`: options of the schedule, see `SimplexAdapt.adapt!`; `ℓ0 = 2`, `fdof` (√2 in 4D), `swapout = true`.
 
 The output has the same form as `x` and `cells` given as vectors (`SVector`s, `Int32` vertex numbers, positively
@@ -114,9 +116,9 @@ count(l -> 1 / √2 <= l <= √2, ℓ) / length(ℓ)                  # the frac
 ```
 """
 function adapt(x, cells, metric; cell_tags = nothing, facets = nothing, facet_tags = nothing, frozen = nothing,
-               kwargs...)
+               threads = Threads.nthreads(), kwargs...)
     a = Adaptation(vertexvector(x), cells, metric; cell_tags, facets, facet_tags, frozen)
-    stats = adapt!(Workspace(a), a; kwargs...)
+    stats = adapt!(Workers(a, threads), a; kwargs...)
     return merge(extract(a), (; stats))
 end
 

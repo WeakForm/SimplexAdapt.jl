@@ -2,11 +2,13 @@
 # midpoint. Design: CONTRIBUTING.md, "Method", "Boundaries".
 
 # surface set (interned in a.geosets) of a new vertex on the edge (v, w) whose shell is ws.cavity: the surfaces that
-# contain the edge
+# contain the edge. A worker of a parallel round cannot intern a new set: it returns 0 and leaves the set in
+# `ws.newsets` for the serial step before the next round
 function edgegeo!(ws::Workspace, a::Adaptation, v, w)
     set = edgesurfaces!(ws, a, v, w)
     g = findfirst(==(set), a.geosets)
     g === nothing || return Int32(g)
+    ws.serial[] || (push!(ws.newsets, copy(set)); return zero(Int32))
     push!(a.geosets, copy(set))
     return Int32(length(a.geosets))
 end
@@ -24,6 +26,7 @@ surfaces containing the edge and gets the background metric. A split rejected fo
 function splitedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, k = 0; ℓmin = zero(T), qmin = T(-Inf),
                     fdof = T(Inf)) where {d,N,T}
     ws.swapout[] = false
+    ws.serial[] || !isempty(ws.freeverts) || return defer!(ws)
     isempty(shell!(ws.cavity, ws, a, v, w, k)) && return false
     xp = (a.x[v] + a.x[w]) / 2
     Mp, bk = interpolatemetric(a, xp, v, w)
@@ -37,15 +40,17 @@ function splitedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, k = 0; ℓmin = z
     s = evaluate(ws, a, p, xp, Mp; qmin)
     s.valid && fdof * s.volume / unitvolume(d) >= s.count || return false
     geo = edgegeo!(ws, a, v, w)
+    geo > 0 && hasroom(ws) || return defer!(ws)
     newvertex!(ws, a, xp, Mp, bk, geo, length(a.geosets[geo]) >= d) == p || error("vertex slots out of order")
     apply!(ws, a, p)
     return true
 end
 
-# shortest and longest edge and worst simplex quality of the mesh
-function extremes(a::Adaptation{d,N,T}) where {d,N,T}
+# shortest and longest edge and worst simplex quality of the mesh, or of the simplices in the slots ks
+function extremes(a::Adaptation{d,N,T}, ks = eachindex(a.cells)) where {d,N,T}
     ℓmin, ℓmax, qmin = T(Inf), zero(T), T(Inf)
-    for (k, c) in enumerate(a.cells)
+    for k in ks
+        c = a.cells[k]
         (isfree(c) || isghost(c)) && continue
         xs, Ms = a.x[c], a.M[c]
         qmin = min(qmin, a.quality[k])
@@ -60,72 +65,79 @@ function extremes(a::Adaptation{d,N,T}) where {d,N,T}
 end
 
 # the edges longer than ℓt, each with a simplex containing it, longest first (Caplan Alg. 3.5, lines 7–12); with
-# since >= 0, only those touched after that time (see `foreachedge`)
-function longedges!(ws::Workspace, a::Adaptation, ℓt, since = -1)
-    edges = empty!(ws.edges)
-    foreachedge((l, L) -> maybelonger(l, L, ℓt), ws, a, since) do ℓ, v, w, k
-        ℓ > ℓt && push!(edges, (ℓ, v, w, k))
+# since >= 0, only those touched after that time (see `foreachedge`). In a list per worker (see `candidates!`)
+function longedges!(wk::Workers, a::Adaptation, ℓt, since = -1)
+    foreachworker(wk) do w
+        ws = wk.ws[w]
+        edges = empty!(ws.edges)
+        foreachedge((l, L) -> maybelonger(l, L, ℓt), ws, a, since, w:length(wk.ws):length(a.x)) do ℓ, v, u, k
+            ℓ > ℓt && push!(edges, (ℓ, v, u, k))
+        end
     end
-    return sort!(edges; alg = QuickSort, rev = true)
+    return candidates!(wk, true, ℓ -> -floor(Int, 4log2(ℓ)))                   # classes of a factor 2^¼
 end
 
 """
-    splitedges!(ws, a, ℓt; fdof = (d == 4 ? √2 : Inf), qmin = Inf, swapout = false, debug = false)
+    splitedges!(wk, a, ℓt; fdof = (d == 4 ? √2 : Inf), qmin = Inf, swapout = false, debug = false)
         -> (splits, swaps)
 
-Split the edges longer than `ℓt`, longest first, until a pass accepts no split (Caplan Alg. 3.5). Splits must not
-create edges shorter than `√2/2` (`1/2` when splitting edges longer than 2; see `splitedge!` for geometry Edges), nor
-simplices of a quality below the worst one of the mesh or `qmin`, whichever is lower (taken at the start), and are
-limited by the DOF control factor `fdof` (Caplan p. 53–54). With `swapout`, an edge whose split is rejected for a
-short edge is swapped instead (see `swapedge!`), with the worst quality and the edge length range of the mesh at the
-start as bounds. An edge whose split (and swap) was rejected is not evaluated again until its shell changes (see
-`isrejected`); after the first iteration, only the edges touched since the previous iteration began are listed, so
-an edge whose shell changes during an iteration waits for the next one. With `debug`, the state is checked after every
-split and swap.
+Split the edges longer than `ℓt`, longest first, until a pass accepts no split (Caplan Alg. 3.5), with the workers `wk`
+(or one workspace; see `process!`). Splits must not create edges shorter than `√2/2` (`1/2` when splitting edges
+longer than 2; see `splitedge!` for geometry Edges), nor simplices of a quality below the worst one of the mesh or
+`qmin`, whichever is lower (taken at the start), and are limited by the DOF control factor `fdof` (Caplan p. 53–54).
+With `swapout`, an edge whose split is rejected for a short edge is swapped instead (see `swapedge!`), with the worst
+quality and the edge length range of the mesh at the start as bounds. An edge whose split (and swap) was rejected is
+not evaluated again until its shell changes (see `isrejected`); after the first iteration, only the edges touched since
+the previous iteration began are listed, so an edge whose shell changes during an iteration waits for the next one.
+With `debug`, the state is checked after every split and swap.
 """
-function splitedges!(ws::Workspace, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sqrt(T(2)) : T(Inf), qmin = T(Inf),
+function splitedges!(wk::Workers, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sqrt(T(2)) : T(Inf), qmin = T(Inf),
                      swapout = false, debug = false) where {d,N,T}
-    e = extremes(a)
+    e = extremes(wk, a)
     qlimit = min(e.qmin, T(qmin))                                    # (Caplan Alg. 3.5, line 4)
     splits, swaps = 0, 0
-    empty!(ws.rejected)
-    growvtouch!(ws, a)
+    forget!(wk)
     since, iteration = -1, a.clock[]                                 # the changes since the iteration before the last
     while true
-        n, old = 0, length(ws.rejected)
         # a split or swap of (v, w) removes that edge and keeps all other edges: the other entries stay valid (the new
         # edges wait for the next pass)
-        for (ℓ, v, w, k) in longedges!(ws, a, ℓt, since)
-            # the split and swap of an edge have bounds fixed for the pass: rejected on an unchanged shell, they are
-            # rejected again
-            t = rejectiontime(ws, old, v, w)
-            if untouched(ws, v, w, t)                                # no shell to build
+        edges = longedges!(wk, a, ℓt, since)
+        # the split and swap of an edge have bounds fixed for the pass: rejected on an unchanged shell, they are
+        # rejected again
+        function prepare(ws, i)
+            (_, v, w, k) = edges[i]
+            t = rejectiontime(wk, v, w)
+            if untouched(a, v, w, t)                                 # no shell to build
                 rejected!(ws, a, v, w)
-                continue
+                return zero(Int32)
             end
-            isempty(shell!(ws.cavity, ws, a, v, w, k)) && continue
+            isempty(shell!(ws.cavity, ws, a, v, w, k)) && return zero(Int32)
             if isrejected(ws, a, t)
                 rejected!(ws, a, v, w)
-                continue
+                return zero(Int32)
             end
-            k = ws.cavity[1]                                         # a hint that gives the same shell
+            return ws.cavity[1]                                      # a hint that gives the same shell
+        end
+        function commit(ws, i, k)
+            (ℓ, v, w, _) = edges[i]
             # Caplan Alg. 3.5 (lines 1–3) bounds the new edges by the shortest edge of the mesh, at least 1/2; here by
             # the collapse threshold √2/2, so that splits create no edge the next collapse pass removes, and by 1/2 for
             # edges longer than 2 (CONTRIBUTING.md, "Deviations from the thesis")
             ℓmin = ℓ > 2 ? T(1 / 2) : sqrt(T(2)) / 2
-            if splitedge!(ws, a, v, w, k; ℓmin, qmin = qlimit, fdof)
-                n += 1
-            elseif swapout && ws.swapout[] && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
-                swaps += 1                                           # (Caplan Alg. 3.5, lines 23–25)
-            else
-                rejected!(ws, a, v, w)
-                continue
-            end
-            debug && check(a)
+            splitedge!(ws, a, v, w, k; ℓmin, qmin = qlimit, fdof) && return 1
+            # (Caplan Alg. 3.5, lines 23–25)
+            swapout && ws.swapout[] && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k) && return 2
+            ws.deferred[] && return DEFER
+            rejected!(ws, a, v, w)
+            return 0
         end
-        nextrejected!(ws, old)
+        n, s = process!(prepare, commit, wk, a; debug)
+        nextrejected!(wk)
         splits += n
+        swaps += s
         n == 0 && return (splits, swaps)
         since, iteration = iteration, a.clock[]
     end
 end
+
+splitedges!(ws::Workspace, a::Adaptation, ℓt; kwargs...) = splitedges!(Workers(ws), a, ℓt; kwargs...)
