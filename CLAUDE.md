@@ -13,7 +13,9 @@ gates", and for the files you touch "Method", "Data layout", "Invariants" and "B
 - Formulas from the literature are copied from the rendered PDF page and cited in a comment (`(Caplan eq. 2.17)`).
 - **Never add, remove, update or instantiate packages yourself.** Propose it with a reason and wait.
 - Develop with the installed Julia (1.13). Never install another Julia version.
-- Before finishing, run `julia --project -e 'using Pkg; Pkg.test()'` and `julia tools/loc.jl`.
+- Before finishing, run `julia --project -e 'using Pkg; Pkg.test()'`, `julia -t 4 --project -e 'using Pkg; Pkg.test()'`
+  (the tests run on as many threads as the calling process has; on one, the parallel workers only take turns) and
+  `julia tools/loc.jl`.
 - Final report: what was implemented, deviations, test results, line count change, allocation and throughput numbers
   where relevant.
 - Commit to your own branch. End messages with `Assisted-by: <model name> <noreply@anthropic.com>`; never use
