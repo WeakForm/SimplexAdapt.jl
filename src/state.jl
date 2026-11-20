@@ -44,8 +44,28 @@ facet(c, i) = sort(deleteat(c, i))
 # swap local positions i and j
 swapat(c, i, j) = setindex(setindex(c, c[j], i), c[i], j)
 
+# [f(i) for i in 1:n] (elements of type R) on all Julia threads, for the loops over every item of construction. If f
+# throws, it is called again on the first item where it threw, so that the error is that of the first invalid item
+function threadedmap(f::F, ::Type{R}, n) where {F,R}
+    out = Vector{R}(undef, n)
+    failed = fill(n + 1, Threads.nthreads())
+    Threads.@threads for t in eachindex(failed)
+        i = 0
+        try
+            for outer i in chunk(t, n, length(failed))
+                out[i] = f(i)
+            end
+        catch
+            failed[t] = i
+        end
+    end
+    minimum(failed) <= n && f(minimum(failed))
+    return out
+end
+
 # for every simplex and local vertex the simplex sharing the opposite facet, 0 if none. The facets go to buckets by a
-# hash of their vertex sets, and are matched within each bucket, which is small enough to be sorted in cache
+# hash of their vertex sets, and are matched within each bucket, which is small enough to be sorted in cache, the
+# buckets on all Julia threads
 function neighbors(cells::AbstractVector{SVector{N,Int32}}, live = trues(length(cells))) where {N}
     nb = nextpow(2, max(1, N * length(cells) ÷ 1024))
     bucket(c, i) = facethash(Tuple(facet(c, i))) & (nb - 1) + 1
@@ -64,26 +84,32 @@ function neighbors(cells::AbstractVector{SVector{N,Int32}}, live = trues(length(
         next[b] += 1
     end
     flat = zeros(Int32, N * length(cells))           # the neighbor across every facet
-    fs = Tuple{NTuple{N - 1,Int32},Int}[]
-    for b in 1:nb
-        empty!(fs)
-        for f in view(ids, start[b]:start[b+1]-1)
-            push!(fs, (Tuple(facet(cells[(f - 1) ÷ N + 1], (f - 1) % N + 1)), f))
-        end
-        sort!(fs)
-        j = 1
-        while j <= length(fs)
-            if j < length(fs) && fs[j+1][1] == fs[j][1]
-                j + 1 < length(fs) && fs[j+2][1] == fs[j][1] && throw(ArgumentError(
-                    "non-conforming mesh: the facet $(fs[j][1]) is shared by more than two simplices"))
-                f, g = fs[j][2], fs[j+1][2]
-                flat[f], flat[g] = (g - 1) ÷ N + 1, (f - 1) ÷ N + 1
-                j += 2
-            else
-                j += 1
+    bad = Vector{Any}(nothing, Threads.nthreads())   # per thread, a facet of more than two simplices
+    Threads.@threads for t in eachindex(bad)
+        fs = Tuple{NTuple{N - 1,Int32},Int}[]
+        for b in chunk(t, nb, length(bad))
+            empty!(fs)
+            for f in view(ids, start[b]:start[b+1]-1)
+                push!(fs, (Tuple(facet(cells[(f - 1) ÷ N + 1], (f - 1) % N + 1)), f))
             end
+            sort!(fs)
+            j = 1
+            while j <= length(fs)
+                if j < length(fs) && fs[j+1][1] == fs[j][1]
+                    j + 1 < length(fs) && fs[j+2][1] == fs[j][1] && (bad[t] = fs[j][1]; break)
+                    f, g = fs[j][2], fs[j+1][2]
+                    flat[f], flat[g] = (g - 1) ÷ N + 1, (f - 1) ÷ N + 1
+                    j += 2
+                else
+                    j += 1
+                end
+            end
+            bad[t] === nothing || break
         end
     end
+    t = findfirst(!isnothing, bad)
+    t === nothing ||
+        throw(ArgumentError("non-conforming mesh: the facet $(bad[t]) is shared by more than two simplices"))
     return [SVector{N,Int32}(ntuple(i -> flat[(k - 1) * N + i], Val(N))) for k in eachindex(cells)]
 end
 
@@ -110,7 +136,8 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
     fixed = frozenmask(frozen, nv)
 
     # orient the input simplices positively
-    rc = map(enumerate(simplices)) do (k, c)
+    rc = threadedmap(SVector{N,Int32}, length(simplices)) do k
+        c = simplices[k]
         v = normvolume(x[c])
         abs(v) > VISTOL || throw(ArgumentError("cell $k with the vertices $(Tuple(c)) is degenerate"))
         v > 0 ? c : swapat(c, 1, 2)
@@ -126,8 +153,8 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
         key = Tuple(facet(c, i))
         r = searchsorted(ftag, (key,), by = first)
         isempty(r) || (used[first(r)] = true)
-        a, b = i == 1 ? (2, 3) : i == 2 ? (1, 3) : (1, 2)
-        push!(cs, swapat(setindex(c, Int32(0), i), a, b))
+        i1, i2 = i == 1 ? (2, 3) : i == 2 ? (1, 3) : (1, 2)
+        push!(cs, swapat(setindex(c, Int32(0), i), i1, i2))
         push!(tag, isempty(r) ? Int32(0) : ftag[first(r)][2])
     end
     all(used) || throw(ArgumentError("tagged facet $(ftag[findfirst(!, used)][1]) is not a boundary facet " *
@@ -148,12 +175,11 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
     fixed .|= length.(sets) .>= d
 
     # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
-    a = Adaptation{d,N,T,d * d}(collect(x), M, det.(M), copy(vcell), geo, vcell, Vector{Bool}(fixed), cs, nbr, tag,
-                                fill(T(NaN), length(cs)), zeros(Int, length(cs)), Ref(0), zeros(Int, nv), surfaces,
-                                geosets, collect(x), rc, bnbr, spdlog.(M), Dict{Int32,T}(), T[])
-    for k in eachindex(rc)
-        a.quality[k] = cellquality(a, cs[k])
-    end
+    a = Adaptation{d,N,T,d * d}(collect(x), M, threadedmap(v -> det(M[v]), T, nv), copy(vcell), geo, vcell,
+                                Vector{Bool}(fixed), cs, nbr, tag, fill(T(NaN), length(cs)), zeros(Int, length(cs)),
+                                Ref(0), zeros(Int, nv), surfaces, geosets, collect(x), rc, bnbr,
+                                threadedmap(v -> spdlog(M[v]), eltype(M), nv), Dict{Int32,T}(), T[])
+    copyto!(a.quality, threadedmap(k -> cellquality(a, cs[k]), T, length(rc)))
 
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)

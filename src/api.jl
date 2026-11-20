@@ -37,7 +37,8 @@ function metricvector(metric, ::Val{d}, ::Type{T}, nv) where {d,T}
     metric isa AbstractVector{<:AbstractMatrix} ||
         throw(ArgumentError("the metric must be a vector of $d × $d matrices, one per vertex, got $(summary(metric))"))
     length(metric) == nv || throw(ArgumentError("one metric per vertex needed: $(length(metric)) for $nv vertices"))
-    return map(enumerate(metric)) do (v, m)
+    return threadedmap(SMatrix{d,d,T,d * d}, nv) do v
+        m = metric[v]
         size(m) == (d, d) || throw(ArgumentError("the metric of vertex $v is $(summary(m)), expected $d × $d"))
         M = SMatrix{d,d,T}(m)
         isspd(M) || throw(ArgumentError("the metric of vertex $v is not symmetric positive definite: $M"))

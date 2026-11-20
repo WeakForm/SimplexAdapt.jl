@@ -32,6 +32,17 @@ using SimplexAdapt: Workers
     @test_throws ArgumentError Workers(kuhnstate(1, d)[1], 0)
 end
 
+@testset "several workers within threads" begin
+    # adaptations run concurrently, each with two workers, give the same mesh
+    mesh = kuhnmesh(4, 2)
+    M = fill(SMatrix{2,2}(Diagonal(SVector(400.0, 100.0))), length(mesh.x))
+    out = Vector{Any}(undef, 2)
+    Threads.@threads for i in 1:2
+        out[i] = adapt(mesh.x, mesh.cells, M; mesh.facets, mesh.facet_tags, threads = 2)
+    end
+    @test out[1].x == out[2].x && out[1].cells == out[2].cells
+end
+
 @testset "several workers: boundary operations next to each other" begin
     # uniform refinement of a square: rounds with splits of boundary edges one edge apart, whose cavities share an outer
     # ghost unless the ghosts next to a cavity are listed with it (2D); `debug` checks that no two operations of a

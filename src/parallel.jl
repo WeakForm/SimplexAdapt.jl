@@ -187,7 +187,8 @@ function process!(prepare::F, commit::G, wk::Workers, a::Adaptation; debug = fal
     wk.cursor .= first.(wk.lists)
     empty!(wk.carried)
     barrier, n = Barrier(length(wk.ws)), Ref(0)
-    if length(wk.ws) <= Threads.nthreads()                           # a thread per worker
+    # a thread per worker, unless there are more workers than threads or `adapt` runs within threads already
+    if length(wk.ws) <= Threads.nthreads() && ccall(:jl_in_threaded_region, Cint, ()) == 0
         Threads.@threads :static for w in eachindex(wk.ws)
             rounds!(prepare, commit, wk, w, a, barrier, n, debug)
         end
@@ -250,35 +251,47 @@ end
 """
     Barrier(n)
 
-A barrier for the `n` tasks of the workers of a pass: `wait!` returns once all have arrived. The waiting tasks spin,
-yield (so that more workers than threads progress) and reach GC safepoints; if one task fails, `abort!` makes the
-others fail too instead of waiting for it.
+A barrier for the `n` tasks of the workers of a pass: `wait!` returns once all have arrived. A waiting task spins for a
+while (rounds are short) and then sleeps until the last one arrives, so that workers that share a thread, or whose
+threads the system suspends, do not keep the others spinning. If one task fails, `abort!` makes the others fail too
+instead of waiting for it.
 """
 struct Barrier
     arrived::Threads.Atomic{Int}
     generation::Threads.Atomic{Int}
     aborted::Threads.Atomic{Bool}
+    sleeping::Threads.Condition
     n::Int
 end
-Barrier(n) = Barrier(Threads.Atomic{Int}(0), Threads.Atomic{Int}(0), Threads.Atomic{Bool}(false), n)
+Barrier(n) = Barrier(Threads.Atomic{Int}(0), Threads.Atomic{Int}(0), Threads.Atomic{Bool}(false), Threads.Condition(),
+                     n)
+
+const SPINS = 10_000             # tests of a barrier before a waiting task sleeps
 
 function wait!(b::Barrier)
     g = b.generation[]
     if Threads.atomic_add!(b.arrived, 1) == b.n - 1                 # the last one releases the others
         b.arrived[] = 0
-        b.generation[] = g + 1
+        @lock b.sleeping begin
+            b.generation[] = g + 1
+            notify(b.sleeping)
+        end
         return b
     end
-    spins = 0
-    while b.generation[] == g
+    for _ in 1:SPINS
+        b.generation[] == g || return b
         b.aborted[] && error("a worker of the pass failed")
-        (spins += 1) % 64 == 0 ? yield() : ccall(:jl_cpu_pause, Cvoid, ())
-        GC.safepoint()
+        ccall(:jl_cpu_pause, Cvoid, ())
+    end
+    @lock b.sleeping while b.generation[] == g
+        b.aborted[] && error("a worker of the pass failed")
+        wait(b.sleeping)
     end
     return b
 end
 
-abort!(b::Barrier) = (b.aborted[] = true; b)
+abort!(b::Barrier) = (b.aborted[] = true; @lock(b.sleeping, notify(b.sleeping)); b)
+
 
 # up to m new candidates for a round in `wk.fresh`, taken from the lists in turn
 function admit!(wk::Workers, m)

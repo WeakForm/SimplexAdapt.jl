@@ -52,7 +52,8 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   with `@simd`, which lets the compiler reorder and fuse the sum differently per call site, so the edge length and
   quality kernels use `quadratic`, which sums in a fixed order. The 3 × 3 determinant of StaticArrays still uses `dot`,
   so `check` compares cached values with a relative tolerance.
-- Threads only through the rounds of `process!` (see "Parallel adaptation") and `foreachworker`; no locks or atomics.
+- Threads only through the rounds of `process!` (see "Parallel adaptation"), `foreachworker` (the lists of a pass) and
+  `threadedmap` (the loops over every item of construction); atomics and a lock only in the `Barrier` of the rounds.
 
 ## Acceptance gates
 
@@ -255,6 +256,10 @@ the operators unchanged and serial; only the order in which a pass processes its
 - **Determinism:** the result depends on the number of workers, not on the number of threads or their timing. One
   worker processes the candidates one after the other, in the order of the serial schedule, with the same result as
   before the parallel passes.
+- **Threads:** a worker per thread (`@threads :static`), the rounds separated by a barrier at which waiting workers
+  spin briefly and then sleep. More workers than threads, or `adapt` called within threads, take tasks instead. More
+  workers than physical cores do not pay: on the 16 cores of the benchmark machine, 32 threads (SMT) take 1.4 to 2
+  times as long as 16.
 
 ## Invariants
 
