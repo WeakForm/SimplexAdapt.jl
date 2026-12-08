@@ -28,7 +28,7 @@ function perturbedstate(d, seed; n = d == 4 ? 2 : 4, nsplit = d == 4 ? 60 : 100,
         x = a.x[p] + h * @SVector(randn(rng, d))
         M, bk = interpolatemetric(a, x, p, p)
         ball!(ws.cavity, ws, a, p)
-        cavity!(ws, a)
+        anycavity!(ws, a)
         evaluate(ws, a, p, x, M).valid || continue
         relocate!(ws, a, p, x, M, bk)
         @test check(a)
@@ -220,7 +220,7 @@ end
     shellvertices = unique(p for k in ws.cavity for p in a.cells[k] if p != 0)
     p = shellvertices[1]                                     # a move (here to the same place) of a vertex of it
     ball!(ws.cavity, ws, a, p)
-    cavity!(ws, a)
+    anycavity!(ws, a)
     @test evaluate(ws, a, p, a.x[p], a.M[p]).valid
     relocate!(ws, a, p, a.x[p], a.M[p], a.bcell[p])
     @test !remembered(v, w) && touchsafe(v, w) && touched(v, w)

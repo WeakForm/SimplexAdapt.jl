@@ -70,7 +70,7 @@ end
         Mp, _ = interpolatemetric(a, x, p, p)
         valid = moveball!(ws, a, p, x, Mp, 0.0)
         q = copy(ws.starquality)
-        cavity!(ws, a)
+        cavity!(ws, a, p)
         s = evaluate(ws, a, p, x, Mp; qmin = 0.0)
         @test valid == s.valid
         valid && @test q == ws.starquality

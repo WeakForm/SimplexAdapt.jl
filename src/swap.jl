@@ -30,7 +30,7 @@ function swapedge!(ws::Workspace, a::Adaptation, v, w, q0, ℓmin, ℓmax, k = 0
 end
 
 function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax, improve = one(T)) where {d,N,T}
-    cavity!(ws, a)
+    cavity!(ws, a, v, w)
     # a shell of one cell tag without ghosts has no boundary or interface facets: its edge lies on no surface
     surfaces = ws.uniform[] ? empty!(ws.set) : edgesurfaces!(ws, a, v, w)
     length(surfaces) >= d - 1 && return false                      # no swap along a geometry Edge (Caplan p. 51)
