@@ -39,14 +39,15 @@ function hilbertindex(X::NTuple{d,UInt64}, b) where {d}
 end
 
 # the function that gives the Hilbert index of a point in the bounding box of the points xs, on a grid of 2^b cells
-# per side with the same spacing in every direction (b = 64 ÷ d bits per coordinate)
+# per side with the same spacing in every direction (b = 64 ÷ d bits per coordinate). In Float64, which holds 2^b - 1
+# exactly for every d ≥ 2 (in Float32, 2^32 - 1 rounds up and would wrap around)
 function hilbertkey(xs::AbstractVector{SVector{d,T}}) where {d,T}
-    lo = reduce((p, q) -> min.(p, q), xs)
-    hi = reduce((p, q) -> max.(p, q), xs)
+    lo = Float64.(reduce((p, q) -> min.(p, q), xs))
+    hi = Float64.(reduce((p, q) -> max.(p, q), xs))
     b = 64 ÷ d
-    top = T(2)^b - 1
-    s = top / max(maximum(hi - lo), floatmin(T))
-    return y -> hilbertindex(ntuple(i -> unsafe_trunc(UInt64, clamp((y[i] - lo[i]) * s, zero(T), top)), Val(d)), b)
+    top = 2.0^b - 1
+    s = top / max(maximum(hi - lo), floatmin(Float64))
+    return y -> hilbertindex(ntuple(i -> unsafe_trunc(UInt64, clamp((y[i] - lo[i]) * s, 0.0, top)), Val(d)), b)
 end
 
 # A[p] in place

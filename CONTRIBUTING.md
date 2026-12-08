@@ -186,8 +186,10 @@ comment as `(Caplan eq. 2.17)`.
   whose shell changes during an iteration, before its turn, is therefore evaluated in the next iteration and not in
   this one, which changes results. Collapse passes list after their first iteration the edges with an end point
   touched since the previous iteration began (Alg. 3.4 goes over all short edges): the collapses and the swap-out of
-  an edge depend only on the balls of its end points and on bounds fixed for the pass, so an edge whose end points
-  were not touched was rejected on the same balls before. With one worker, this leaves the result unchanged (tested).
+  an edge depend only on the balls of its end points and on bounds fixed for the pass, so an edge left out was
+  rejected on its current balls before. As for the other passes, an edge whose ball changes during an iteration,
+  before its turn, waits for the next one, which changes results by order; no edge is lost: without swap-outs, no
+  short edge with an accepted collapse remains at the end of a pass (tested).
 - Smoothing moves a vertex by a Newton step on the anisotropic ODT energy of its ball in edge form,
   `E(p) = Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²_{Mτ}` (`odtstep`; after Chen & Xu 2004 and Chen, Sun & Xu 2007, see
   LITERATURE.md; derivation in the docstring), restricted to the tangent space of its surfaces (the `H`-orthogonal

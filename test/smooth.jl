@@ -2,7 +2,7 @@
 # lists and numbering for memory locality: the Hilbert renumbering, the linear-time swap candidates and the active
 # lists of collapse passes.
 
-using SimplexAdapt: odtstep, moveball!, uniformball, renumber!, hilbertindex, uniqueedges!, shortedges!, badedges!
+using SimplexAdapt: odtstep, moveball!, uniformball, renumber!, hilbertindex, uniqueedges!, badedges!
 
 # the ODT energy in edge form of the ball ws.cavity of p with p at x, every simplex with the metric M
 function odtenergy(ws, a::Adaptation{d}, p, x, M) where {d}
@@ -29,25 +29,24 @@ fdgradient(f, x, ts, h) = [(f(x + h * t) - f(x - h * t)) / 2h for t in ts]
     a, ws = perturbedstate(d, 2)
     foreach(v -> (a.M[v] = M; a.detM[v] = det(M)), eachindex(a.x))
     units = [SVector(ntuple(i -> Float64(i == j), d)) for j in 1:d]
+    nridge = 0
     for p in eachindex(a.x)
         (a.vcell[p] == 0 || a.frozen[p]) && continue
         surfaces = surfaceset(a, p)
-        length(surfaces) == 1 || isempty(surfaces) || continue
         ball!(ws.cavity, ws, a, p)
         Δ = odtstep(ws, a, p)
         E(x) = odtenergy(ws, a, p, x, M)
-        ts = units
-        if !isempty(surfaces)                                        # the directions within the face or interface
-            s, t = a.surfaces[only(surfaces)]
-            axis = s == SimplexAdapt.BOUNDARY ? (t + 1) ÷ 2 : 1
-            @test abs(Δ[axis]) <= 1e-12 * norm(Δ)                    # the step stays in it
-            ts = filter(u -> u[axis] == 0, units)
-        end
+        # the directions within its faces, interface and ridges: those along which their coordinates are fixed
+        axes = [s == SimplexAdapt.BOUNDARY ? (t + 1) ÷ 2 : 1 for (s, t) in a.surfaces[surfaces]]
+        @test all(axis -> abs(Δ[axis]) <= 1e-12 * norm(Δ), axes)   # the step stays in them
+        ts = filter(u -> all(axis -> u[axis] == 0, axes), units)
+        nridge += length(surfaces) >= 2
         # E is quadratic in the position of p: central differences are exact up to round-off
         h = 0.01 / (d == 4 ? 2 : 4)
         @test maximum(abs, fdgradient(E, a.x[p] + Δ, ts, h)) <= 1e-8 * E(a.x[p]) / h
         @test E(a.x[p] + Δ) <= E(a.x[p]) * (1 + 1e-12)
     end
+    @test d == 2 || nridge > 0
     # no allocation, for an interior vertex and one on a surface
     for nsurfaces in (0, 1)
         p = findfirst(v -> a.vcell[v] > 0 && !a.frozen[v] && length(surfaceset(a, v)) == nsurfaces, eachindex(a.x))
@@ -92,6 +91,9 @@ end
     @test sort(h) == 0:2^(b * d)-1
     p = pts[sortperm(h)]
     @test all(j -> sum(abs.(Int.(p[j+1]) .- Int.(p[j]))) == 1, 1:length(p)-1)
+    # the corners of the box are the corners of the grid, also in single precision
+    key = SimplexAdapt.hilbertkey([zero(SVector{d,Float32}), ones(SVector{d,Float32})])
+    @test key(ones(SVector{d,Float32})) == hilbertindex(ntuple(_ -> UInt64(2)^(64 ÷ d) - 1, d), 64 ÷ d)
     # the renumbered state is valid, the same mesh, with the background renumbered alike
     a, _ = kuhnstate(2, d, rotatedmetric(d, 0.4, 3, 6))
     b = renumber!(deepcopy(a))
@@ -133,33 +135,23 @@ end
     end
 end
 
-# the collapse pass with the complete list of short edges in every iteration
-function referencecollapses!(ws, a; qmin = Inf)
-    e = extremes(a)
-    qlimit = min(e.qmin, qmin)
-    while true
-        n = 0
-        for (_, v, w, k) in shortedges!(SimplexAdapt.Workers(ws), a, sqrt(2) / 2)
-            collapseedge!(ws, a, v, w; qmin = qlimit) && (n += 1; continue)
-            swappable = ws.swapout[]
-            collapseedge!(ws, a, w, v; qmin = qlimit) && (n += 1; continue)
-            (swappable || ws.swapout[]) && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
-        end
-        n == 0 && return a
-    end
-end
-
 @testset "active lists of collapse passes, d = $d" for d in 2:4
-    # the same mesh as with the complete list in every iteration: coarsening of a refined mesh in random metrics
-    for seed in 1:(d == 4 ? 1 : 2)
+    # coarsening of a refined mesh in random metrics, checked after every operation; without swap-outs, the last
+    # iteration changes nothing, so no short edge may be left whose collapse (in either direction) is accepted: an
+    # edge left out of the list of an iteration has end points untouched since it was evaluated on the same balls
+    for seed in 1:(d == 4 ? 1 : 2), swapout in (false, true)
         metric = randmetric(Xoshiro(seed), d)
         a, ws = kuhnstate(d == 4 ? 2 : 3, d, x -> 4 * metric(x))
         splitedges!(ws, a, sqrt(2); qmin = 0)
         scalemetric!(a, 1 / 16)
-        b = deepcopy(a)
-        n, _ = collapseedges!(ws, a; qmin = 0.2, swapout = true, debug = true)
-        referencecollapses!(Workspace(b), b; qmin = 0.2)
-        @test n > 0
-        @test a.cells == b.cells && a.x == b.x
+        qlimit = min(extremes(a).qmin, 0.2)
+        n, _ = collapseedges!(ws, a; qmin = 0.2, swapout, debug = true)
+        @test n > 0 && ws.inconsistent[] == 0
+        swapout && continue
+        short = [(v, w) for (v, w) in alledges(a) if edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]) < sqrt(2) / 2]
+        @test !isempty(short)
+        @test !any(short) do (v, w)
+            any(((p, q),) -> (b = deepcopy(a); collapseedge!(Workspace(b), b, p, q; qmin = qlimit)), ((v, w), (w, v)))
+        end
     end
 end

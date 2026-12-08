@@ -23,8 +23,8 @@ function smoothvertex!(ws::Workspace, a::Adaptation{d,N,T}, p; qmin = T(0.4)) wh
     q0 = min(T(qmin), worstquality(a, ws.cavity))
     interior = uniformball(a, ws.cavity)
     # a move of an interior vertex changes no outer simplex: the cavity boundary, which the check of parallel rounds
-    # reads (`disjoint!`), is left empty
-    interior ? empty!(ws.boundary) : cavity!(ws, a, p)
+    # reads (`disjoint!`), is left empty, and it has no outer simplices (see `outer!`)
+    interior ? (empty!(ws.boundary); ws.outer[] = false) : cavity!(ws, a, p)
     for _ in 0:HALVINGS
         x̃ = xp + Δ
         x̃ == xp && return false

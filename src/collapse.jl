@@ -81,9 +81,10 @@ whichever is lower, nor edges longer than `ℓmax` (see `collapseedge!`). With `
 both rejected, one of them by the hierarchy rule or by visibility, is swapped instead (see `swapedge!`), with the
 worst quality and the edge length range of the mesh at the start as bounds. After the first iteration, only the edges
 with an end point touched since the previous iteration began are listed: the collapses and the swap of an edge depend
-only on the balls of its end points, and the bounds are fixed for the pass, so an edge whose end points were not
-touched since was evaluated on the same balls in the previous iteration. With `debug`, the state is checked after
-every collapse and swap.
+only on the balls of its end points, and the bounds are fixed for the pass, so an edge left out was rejected on its
+current balls before. An edge whose ball changes during an iteration, before its turn, is evaluated in the next
+iteration and not in this one, which changes results; no edge is lost. With `debug`, the state is checked after every
+collapse and swap.
 """
 function collapseedges!(wk::Workers, a::Adaptation{d,N,T}; qmin = T(Inf), ℓmax = T(Inf), swapout = false,
                         debug = false) where {d,N,T}
