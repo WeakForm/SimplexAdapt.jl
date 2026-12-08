@@ -440,7 +440,13 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    one worker (the baseline 2.8 and 5.8 times: the work per operation shrank more than the serial parts of the rounds);
    the output changes by +0.4 to −11 % simplices (the 3D layers; the baseline −15 % on 2D Linear and the 3D layers),
    quasi-unit edges by −0.3 to +0.01 points, mean quality by −0.007 to +0.001. Code: 1648 → 1805 lines (smoothing +66,
-   renumbering +60, about +11 from the swap-cost changes, schedule −4).
+   renumbering +60, about +11 from the swap-cost changes, schedule −4). With 2, 4 and 8 threads (medium, ungraded and
+   graded, one run at a time): 1.9 to 2.3 times faster than 8cf4eb3 with as many
+   threads, errors on the graded cases equal or lower in every case. Open regressions, by maintainer decision accepted
+   for the speed and left to future work: the graded 3D sphere at every thread count (quasi-unit edges −0.7 to −0.9
+   points, worst quality 0.18–0.22 → 0.12–0.15, simplices above 0.8 −3 to −4 points, errors 5 to 10 % lower); the
+   ungraded 2D layer of stretch 1000 with 8 threads (worst quality 0.58 → 0.014, H1 error +8.5 %; with 2 and 4 threads
+   it improves, and the baseline itself scatters from 0.15 to 0.58 there, since the ungraded layer is not resolved).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. **Parallel adaptation** (done for the passes, 2026-11-20; see "Parallel adaptation"): rounds of non-overlapping
