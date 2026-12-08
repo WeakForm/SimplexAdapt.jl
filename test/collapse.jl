@@ -178,7 +178,7 @@ end
         v1 = t[1]
         ball!(ws.cavity, ws, a, p)
         @test surfaceset(a, p) == edgesurfaces!(ws, a, p, v1)   # the hierarchy rule holds
-        cavity!(ws, a)
+        anycavity!(ws, a)
         @test star!(ws, a, v1, a.x[v1])                         # visible
         @test connect!(ws, a, v1)                               # matched
         @test conserves(ws, a, v1, a.x[v1])                     # geometry-conserving
@@ -205,7 +205,7 @@ end
             u, w = filter(!iszero, a.cells[k])
             for cavity in ([k], ball!(Int32[], ws, a, u), shell!(Int32[], ws, a, u, w))
                 copy!(ws.cavity, cavity)
-                cavity!(ws, a)
+                anycavity!(ws, a)
                 for f in ws.boundary, p in a.cells[f.o]
                     p == 0 && continue
                     nonunique += !isunique(ws, a, p)

@@ -148,7 +148,13 @@ comment as `(Caplan eq. 2.17)`.
   the first rejection, which can remove an edge whose reverse collapse is accepted). A frozen vertex counts as a
   geometry Node for the hierarchy rule. The edge lists are not updated after a swap (Alg. 3.4 line 15, 3.5 line 25):
   a swap removes only its edge, so the other entries stay valid, and the new edges wait for the next iteration.
-  Geometry edges are not moved to the front of the split list (p. 53): that serves curved geometry only.
+  Geometry edges are not moved to the front of the split list (p. 53): that serves curved geometry only. An edge
+  swapped out by a split pass is not evaluated again in that pass, even where a later swap recreates it: swap-outs
+  need not raise the quality of their shell, and the same long edges were swapped back and forth while splits
+  trickled in (4D layer, one thread: about 85 % of the long edges swapped out in every iteration, up to 11 times per
+  pass, for a few splits per iteration). Measured (2026-12-08): split passes 40 to 60 % and whole
+  adaptations 17 to 24 % faster in 4D, 0 to 4 % in 3D; quasi-unit edges -0.4 to +0.5 points, mean quality -0.004 to
+  +0.008, cells within 1 %.
 - Smoothing rejects a move that gives a simplex of the ball a quality below both 0.4 and the worst quality of the
   ball before the move; Alg. 3.1 tests visibility only, and moves then flatten simplices without bound (3D Linear:
   worst quality 0.000, 96.4 % quasi-unit edges; with the test 0.107 and 98.7 %; 4D Linear: 0.027 and 94.0 % against

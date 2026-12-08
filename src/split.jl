@@ -36,7 +36,7 @@ function splitedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, k = 0; ℓmin = z
     if first(edgerange(ws, a, (a.cells[l] for l in ws.cavity), p, xp, Mp)) < ℓmin
         length(edgesurfaces!(ws, a, v, w)) >= d - 1 || return swapout!(ws)
     end
-    cavity!(ws, a)
+    cavity!(ws, a, v, w)
     s = evaluate(ws, a, p, xp, Mp; qmin)
     s.valid && fdof * s.volume / unitvolume(d) >= s.count || return false
     geo = edgegeo!(ws, a, v, w)
@@ -113,7 +113,12 @@ function splitedges!(wk::Workers, a::Adaptation{d,N,T}, ℓt; fdof = d == 4 ? sq
             ℓmin = ℓ > 2 ? T(1 / 2) : sqrt(T(2)) / 2
             splitedge!(ws, a, v, w, k; ℓmin, qmin = qlimit, fdof) && return 1
             # (Caplan Alg. 3.5, lines 23–25)
-            swapout && ws.swapout[] && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k) && return 2
+            if swapout && ws.swapout[] && swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
+                # an edge swapped out is not evaluated again in the pass, even where a later swap recreates it: the
+                # swap-outs need not raise the quality of their shell, and repeated ones only move long edges around
+                rejected!(ws, a, v, w, typemax(Int))
+                return 2
+            end
             ws.deferred[] || rejected!(ws, a, v, w)
             return 0
         end

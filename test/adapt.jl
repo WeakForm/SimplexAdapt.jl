@@ -82,13 +82,15 @@ end
 function referencesplits!(ws, a::Adaptation{d}, ℓt; qmin, fdof = d == 4 ? sqrt(2) : Inf) where {d}
     e = extremes(a)
     qlimit = min(e.qmin, qmin)
+    swapped = Set{Tuple{Int32,Int32}}()                     # an edge swapped out is not evaluated again in the pass
     while true
         n = 0
         for (ℓ, v, w, k) in SimplexAdapt.longedges!(SimplexAdapt.Workers(ws), a, ℓt)
+            (v, w) in swapped && continue
             if splitedge!(ws, a, v, w, k; ℓmin = ℓ > 2 ? 1 / 2 : sqrt(2) / 2, qmin = qlimit, fdof)
                 n += 1
             elseif ws.swapout[]
-                swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
+                swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k) && push!(swapped, (v, w))
             end
         end
         n == 0 && return a
