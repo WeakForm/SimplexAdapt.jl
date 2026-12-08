@@ -35,12 +35,12 @@ function allocations(ws, a, p, v, w)
     q = nextvertex(ws, a)
     Mp, _ = interpolatemetric(a, xp, v, w)
     n = (@allocated ball!(ws.ball, ws, a, p)) + (@allocated shell!(ws.cavity, ws, a, v, w))
-    n += @allocated cavity!(ws, a)
+    n += (@allocated cavity!(ws, a, v, w)) + @allocated SimplexAdapt.outer!(ws, a)
     n += @allocated interpolatemetric(a, xp, v, w)
     s = evaluate(ws, a, q, xp, Mp)
     n += @allocated evaluate(ws, a, q, xp, Mp)
     ball!(ws.cavity, ws, a, p)                               # the ball re-inserted from p: frees and reuses its slots
-    cavity!(ws, a)
+    anycavity!(ws, a)
     evaluate(ws, a, p, a.x[p], a.M[p])
     n += @allocated apply!(ws, a, p)
     n += @allocated smoothvertex!(ws, a, p)
@@ -63,6 +63,14 @@ end
         for (v, w) in alledges(a)
             @test sort(shell!(ws.cavity, ws, a, v, w)) == filter(k -> v in a.cells[k] && w in a.cells[k], live)
         end
+        # ∂C of a ball or shell from the facets opposite its center vertices, completed by `outer!`, equals ∂C by marks
+        function sameboundary(v, w)
+            general = copy(anycavity!(ws, a))
+            cavity!(ws, a, v, w)
+            return SimplexAdapt.outer!(ws, a) == general
+        end
+        @test all(v -> (ball!(ws.cavity, ws, a, v); sameboundary(v, v)), livevertices(a))
+        @test all(e -> (shell!(ws.cavity, ws, a, e...); sameboundary(e...)), alledges(a))
         v, w = first(alledges(a))
         u = first(u for u in livevertices(a) if u != v && !((min(u, v), max(u, v)) in alledges(a)))
         @test isempty(shell!(ws.cavity, ws, a, v, u))         # no edge
@@ -93,13 +101,13 @@ end
         # interior vertex: any visible move is accepted, a move out of its ball is not
         p = findfirst(v -> isempty(surfaceset(a, v)) && all(x -> 0.2 < x < 0.8, a.x[v]), eachindex(a.x))
         ball!(ws.cavity, ws, a, p)
-        cavity!(ws, a)
+        anycavity!(ws, a)
         @test evaluate(ws, a, p, a.x[p] .+ 0.01, a.M[p]).valid
         @test !evaluate(ws, a, p, a.x[p] .+ 0.3, a.M[p]).valid
         # vertex on one boundary face (x₁ = 0): moves within the face are accepted, moves off it are not
         p = findfirst(v -> length(surfaceset(a, v)) == 1 && a.x[v][1] == 0, eachindex(a.x))
         ball!(ws.cavity, ws, a, p)
-        cavity!(ws, a)
+        anycavity!(ws, a)
         t = setindex(zero(a.x[p]), 0.02, d)
         @test evaluate(ws, a, p, a.x[p] + t, a.M[p]).valid
         @test !evaluate(ws, a, p, a.x[p] + t + setindex(zero(t), 0.01, 1), a.M[p]).valid        # into the domain
@@ -107,7 +115,7 @@ end
         # vertex on the interface x₁ = 1/2: within the plane only
         p = findfirst(v -> length(surfaceset(a, v)) == 1 && a.x[v][1] == 0.5, eachindex(a.x))
         ball!(ws.cavity, ws, a, p)
-        cavity!(ws, a)
+        anycavity!(ws, a)
         @test evaluate(ws, a, p, a.x[p] + t, a.M[p]).valid
         @test !evaluate(ws, a, p, a.x[p] + setindex(zero(t), 0.01, 1), a.M[p]).valid
         @test check(a)                                       # evaluations do not modify the mesh
@@ -119,7 +127,7 @@ end
         p = a.cells[k][1]
         empty!(ws.cavity)
         push!(ws.cavity, k)
-        cavity!(ws, a)
+        anycavity!(ws, a)
         @test star!(ws, a, p, a.x[p])                        # the simplex itself, re-inserted from its own vertex
         @test isunique(ws, a, p)
         l = a.nbr[k][1]                                      # re-inserted from the vertex of a neighbor beyond the

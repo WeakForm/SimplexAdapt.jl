@@ -61,12 +61,14 @@ end
 
 @testset "swapout, d = $d" for d in 2:4
     # random anisotropic metrics (`randmetric`): splits to √2 and smoothing, then the passes with swapout and a check
-    # after every operation: splits to 1, and collapses after the metric is scaled by 1/4
+    # after every operation: splits to 1, and collapses after the metric is scaled by 1/4. In 2D without smoothing and
+    # with more seeds: the smoothed 2D meshes are regular enough that hardly any collapse is rejected by the hierarchy
+    # rule or visibility (none in 24 seeds), so the swap-outs of collapses would not be covered
     swaps = zeros(Int, 2)
-    for seed in 1:(d == 4 ? 2 : 4)
+    for seed in 1:(d == 4 ? 2 : d == 3 ? 4 : 6)
         a, ws = kuhnstate(d == 4 ? 2 : 4, d, randmetric(Xoshiro(seed), d))
         splitedges!(ws, a, sqrt(2); qmin = 0)
-        smoothvertices!(ws, a)
+        d == 2 || smoothvertices!(ws, a)
         swaps[1] += splitedges!(ws, a, 1.0; qmin = 0, swapout = true, debug = true)[2]
         scalemetric!(a, 1 / 4)
         q0 = extremes(a).qmin
@@ -82,13 +84,15 @@ end
 function referencesplits!(ws, a::Adaptation{d}, ℓt; qmin, fdof = d == 4 ? sqrt(2) : Inf) where {d}
     e = extremes(a)
     qlimit = min(e.qmin, qmin)
+    swapped = Set{Tuple{Int32,Int32}}()                     # an edge swapped out is not evaluated again in the pass
     while true
         n = 0
         for (ℓ, v, w, k) in SimplexAdapt.longedges!(SimplexAdapt.Workers(ws), a, ℓt)
+            (v, w) in swapped && continue
             if splitedge!(ws, a, v, w, k; ℓmin = ℓ > 2 ? 1 / 2 : sqrt(2) / 2, qmin = qlimit, fdof)
                 n += 1
             elseif ws.swapout[]
-                swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k)
+                swapedge!(ws, a, v, w, e.qmin, e.ℓmin, e.ℓmax, k) && push!(swapped, (v, w))
             end
         end
         n == 0 && return a
@@ -143,7 +147,7 @@ end
     a, ws = kuhnstate(d == 4 ? 1 : 2, d, anisotropicmetric(d, d == 4 ? 0.3 : 0.2, d == 4 ? 0.6 : 0.4))
     stats = @inferred adapt!(ws, a; debug = true)
     @test [(p.stage, p.operator) for p in stats.passes] ==
-          [[(s, o) for s in (1, 1, 2, 2) for o in (:collapse, :split, :swap, :swap, :smooth)]; [(3, :swap), (3, :swap)]]
+          [(s, o) for s in (1, 1, 2, 2) for o in (:collapse, :split, :swap, :swap, :smooth)]
     @test sum(p -> p.operations, stats.passes) > 0
     @test stats.passes[end].cells == SimplexAdapt.ncells(a)
     @test stats.inconsistent == 0 && ws.inconsistent[] == 0

@@ -30,7 +30,7 @@ function swapedge!(ws::Workspace, a::Adaptation, v, w, q0, ℓmin, ℓmax, k = 0
 end
 
 function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓmax, improve = one(T)) where {d,N,T}
-    cavity!(ws, a)
+    cavity!(ws, a, v, w)
     # a shell of one cell tag without ghosts has no boundary or interface facets: its edge lies on no surface
     surfaces = ws.uniform[] ? empty!(ws.set) : edgesurfaces!(ws, a, v, w)
     length(surfaces) >= d - 1 && return false                      # no swap along a geometry Edge (Caplan p. 51)
@@ -80,15 +80,35 @@ function badedges!(wk::Workers{d,N}, a::Adaptation, qt, since = -1) where {d,N}
     foreachworker(wk) do w
         edges = wk.ws[w].edges
         nw == 1 || (empty!(edges); foreach(ws -> append!(edges, ws.outbox[w]), wk.ws))
-        sort!(edges; alg = QuickSort, by = e -> (e[2], e[3], e[1]))
-        n = 0
-        for e in edges                               # the first entry of every edge is its worst
-            n > 0 && edges[n][2] == e[2] && edges[n][3] == e[3] && continue
-            edges[n+=1] = e
-        end
-        resize!(edges, n)
+        # the outbox of this worker to itself is read (above) by this worker only: free now as a buffer
+        uniqueedges!(edges, wk.ws[w].outbox[w], w, nw, length(a.x))
     end
     return candidates!(wk, false, q -> floor(Int, 20q))                        # classes of 0.05
+end
+
+# every edge (q, v, w, k) of the list once, with its worst q, for the list of worker u of nw (the edges of the vertices
+# v = u, u + nw, ... up to nv): grouped by v in linear time by a counting sort through tmp, each group sorted by
+# (w, q), and each edge taken from its first entry. A pass lists its candidates in O(n) anyway (see `badedges!`)
+function uniqueedges!(edges, tmp, u, nw, nv)
+    group(v) = (v - u) ÷ nw + 1                      # the number of v among the vertices of the worker
+    ends = zeros(Int, cld(nv, nw) + 1)               # the entries before every group, then its last entry
+    foreach(e -> ends[group(e[2])+1] += 1, edges)
+    cumsum!(ends, ends)
+    resize!(tmp, length(edges))
+    foreach(e -> tmp[ends[group(e[2])]+=1] = e, edges)
+    copyto!(edges, tmp)
+    empty!(tmp)
+    lo = 1
+    for g in 1:length(ends)-1
+        sort!(view(edges, lo:ends[g]); alg = QuickSort, by = e -> (e[3], e[1]))
+        lo = ends[g] + 1
+    end
+    n = 0
+    for e in edges                                   # the first entry of every edge is its worst
+        n > 0 && edges[n][2] == e[2] && edges[n][3] == e[3] && continue
+        edges[n+=1] = e
+    end
+    return resize!(edges, n)
 end
 
 """

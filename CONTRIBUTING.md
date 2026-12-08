@@ -47,6 +47,11 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   warm-up: they work in scratch buffers owned by the adaptation state (tested with `@allocated`). Public entry points
   are type-stable (tested with `@inferred`).
 - No BLAS or LAPACK: element linear algebra uses StaticArrays only.
+- Memory locality: `adapt` renumbers the vertices and simplices of the new state, with the background mesh, along the
+  Hilbert curve (`renumber!`), once: the balls and shells the operators visit then lie mostly in nearby memory. New
+  items take free slots wherever they are, so the locality decays over an adaptation; renumbering before every stage
+  or pass was measured and not adopted. The result depends on the numbering, as it did on
+  the numbering of the input.
 - Cached values (`detM`, `quality`) are computed by the same function as their recomputation, so that caching does not
   change results. A kernel inlined into several call sites must give the same result at each: StaticArrays' `dot` sums
   with `@simd`, which lets the compiler reorder and fuse the sum differently per call site, so the edge length and
@@ -97,12 +102,14 @@ comment as `(Caplan eq. 2.17)`.
 - **Closed mesh:** boundary facets are closed by ghost simplices joining them to a virtual vertex (Alg. 3.6, line 1), so
   every simplex has `d + 1` neighbors and boundary cavities need no special case. Ghosts are removed on output.
 - **Schedule:** Alg. 3.6 (p. 58) with collapses (Alg. 3.4) of edges shorter than `√2/2`, splits (Alg. 3.5) of edges
-  longer than `ℓ₀ = 2` and then `√2`, swaps (Alg. 3.2, 3.3) targeting qualities below 0.4 and 0.8, smoothing
-  (Alg. 3.1, eq. 3.10). Splits and collapses fall back to swaps when rejected (`swapout`: splits for a short edge,
-  Alg. 3.5 line 22, which is relaxed on geometry Edges, p. 57; collapses by the hierarchy rule or visibility, Alg. 3.4
-  lines 12, 18). In 4D, splits are restricted by the DOF control factor `f_dof = √2` (p. 53–54). Swaps must not lower
-  the worst quality nor widen the current edge length range of the mesh. Splits and collapses must not create
-  simplices of quality below the worst one of the mesh or 0.2, whichever is lower (see the deviations).
+  longer than `ℓ₀ = 2` and then `√2`, swaps (Alg. 3.2, 3.3) targeting qualities below 0.4 (until no change) and 0.8
+  (one iteration), smoothing (Alg. 3.1, with a Newton step on the anisotropic ODT energy instead of eq. 3.10), and no
+  last swap passes (lines 20–22; see the deviations for both). Splits and collapses fall back to swaps when rejected
+  (`swapout`: splits for a short edge, Alg. 3.5 line 22, which is relaxed on geometry Edges, p. 57; collapses by the
+  hierarchy rule or visibility, Alg. 3.4 lines 12, 18). In 4D, splits are restricted by the DOF control factor
+  `f_dof = √2` (p. 53–54). Swaps must not lower the worst quality nor widen the current edge length range of the mesh.
+  Splits and collapses must not create simplices of quality below the worst one of the mesh or 0.2, whichever is
+  lower (see the deviations).
 - **Metric steps:** the operators assume the target metric is within about a factor 2 of the current mesh's implied
   metric (edge lengths in `[1/2, 2]`); larger steps are limited (Alg. 3.7, p. 60, `href = 2`) and reached over several
   adaptations. The implied metric of a simplex is the one under which its edges have unit length (eq. 2.19).
@@ -148,12 +155,18 @@ comment as `(Caplan eq. 2.17)`.
   the first rejection, which can remove an edge whose reverse collapse is accepted). A frozen vertex counts as a
   geometry Node for the hierarchy rule. The edge lists are not updated after a swap (Alg. 3.4 line 15, 3.5 line 25):
   a swap removes only its edge, so the other entries stay valid, and the new edges wait for the next iteration.
-  Geometry edges are not moved to the front of the split list (p. 53): that serves curved geometry only.
+  Geometry edges are not moved to the front of the split list (p. 53): that serves curved geometry only. An edge
+  swapped out by a split pass is not evaluated again in that pass, even where a later swap recreates it: swap-outs
+  need not raise the quality of their shell, and the same long edges were swapped back and forth while splits
+  trickled in (4D layer, one thread: about 85 % of the long edges swapped out in every iteration, up to 11 times per
+  pass, for a few splits per iteration). Measured (2026-12-08): split passes 40 to 60 % and whole
+  adaptations 17 to 24 % faster in 4D, 0 to 4 % in 3D; quasi-unit edges -0.4 to +0.5 points, mean quality -0.004 to
+  +0.008, cells within 1 %.
 - Smoothing rejects a move that gives a simplex of the ball a quality below both 0.4 and the worst quality of the
-  ball before the move; Alg. 3.1 tests visibility only, and moves then flatten simplices without bound (3D Linear:
-  worst quality 0.000, 96.4 % quasi-unit edges; with the test 0.107 and 98.7 %; 4D Linear: 0.027 and 94.0 % against
-  0.292 and 94.5 %). Rejecting any move that lowers the worst quality of the ball removes slivers as well but loses
-  mean quality in 4D (0.787 to 0.765).
+  ball before the move; Alg. 3.1 tests visibility only, and moves then flatten simplices without bound (measured with
+  the edge forces of eq. 3.10; 3D Linear: worst quality 0.000, 96.4 % quasi-unit edges; with the test 0.107 and
+  98.7 %; 4D Linear: 0.027 and 94.0 % against 0.292 and 94.5 %). Rejecting any move that lowers the worst quality of
+  the ball removes slivers as well but loses mean quality in 4D (0.787 to 0.765).
 - The vertex implied metric (`implied_metric`) is the log-Euclidean mean (eq. 2.15) of the element implied metrics
   (eq. 2.19) of the ball, weighted by volume, instead of the minimizer of eq. 2.23 (an optimization over the whole
   mesh, with the edge length penalty eq. 2.22).
@@ -171,9 +184,28 @@ comment as `(Caplan eq. 2.17)`.
 - Active list: after the first iteration of a split or swap pass, only the edges whose two end points were touched
   since the previous iteration began are listed (Alg. 3.2 and 3.5 go over all candidates in every iteration). An edge
   whose shell changes during an iteration, before its turn, is therefore evaluated in the next iteration and not in
-  this one, which changes results.
-- The unit vector `e` of eq. 3.10 is the edge vector divided by its metric length: a step of `ω` is then measured in
-  the local mesh size, not in absolute units.
+  this one, which changes results. Collapse passes list after their first iteration the edges with an end point
+  touched since the previous iteration began (Alg. 3.4 goes over all short edges): the collapses and the swap-out of
+  an edge depend only on the balls of its end points and on bounds fixed for the pass, so an edge left out was
+  rejected on its current balls before. As for the other passes, an edge whose ball changes during an iteration,
+  before its turn, waits for the next one, which changes results by order; no edge is lost: without swap-outs, no
+  short edge with an accepted collapse remains at the end of a pass (tested).
+- Smoothing moves a vertex by a Newton step on the anisotropic ODT energy of its ball in edge form,
+  `E(p) = Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²_{Mτ}` (`odtstep`; after Chen:2004aa and Chen:2007aa, see
+  LITERATURE.md; derivation in the docstring), restricted to the tangent space of its surfaces (the `H`-orthogonal
+  projection of the step), and halves a rejected step up to three times, instead of the edge forces of eq. 3.10 with
+  `ω = 0.2` and one trial. The energy is that of the interpolation error of a
+  quadratic with the metric as Hessian, so the step equidistributes the mesh in the metric where eq. 3.10 only pulls
+  edges toward unit length. Measured (graded layers at equal numbers of simplices): errors
+  of the linear interpolant equal or lower except +2 % on the 3D layer, worst quality in 4D 1.6 to 2 times higher,
+  and a scatter of the results over vertex numberings 10 to 20 times smaller. In the schedule, the meshes have 10 to
+  35 % fewer simplices for the same metric (2D 25 to 35 %), at the same or better conformity (see roadmap item 3).
+- The schedule runs the swaps below 0.8 for one iteration instead of five (p. 53) and leaves out the last swap passes
+  of Alg. 3.6 (lines 20–22). Measured with the ODT step (the medium 4D cases,
+  graded and ungraded, against the full swap schedule): 22 to 36 % less time, the same number of simplices within 1 %,
+  mean quality lower by 0.001 to 0.006, worst quality lower by 0.03 to 0.06 (0.37 to 0.40 → 0.31 to 0.35 on the
+  graded cases), errors of the linear interpolant 1 to 3 % higher; in 2D and 3D, 0.86 to 0.90 times the time at
+  equal quality (with eq. 3.10).
 - Geometric fidelity is checked by conservation (volume per cell tag, measure per surface), not by projection onto
   the geometry; cavities of one cell tag without ghosts skip it, since a visible star fills them exactly. A star that
   would turn a ghost into a real simplex (`p` beyond the boundary) is rejected.
@@ -225,7 +257,14 @@ through the free lists of the workers; output compacts and renumbers.
   `newvertex!`, `freecell!` and `freevertex!`, from and to the free slots of the worker (`Workspace.freecells`,
   `freeverts`); a worker alone (`Workspace.serial`) grows the mesh arrays when its pool is empty, the workers of a
   round only take slots their pools hold. A mesh change goes only through `apply!` (topology) or `relocate!`
-  (smoothing), each after a valid `evaluate` of the same re-insertion vertex.
+  (smoothing), each after a valid evaluation of the same re-insertion vertex: `evaluate`, or for the move of a vertex
+  whose ball has one cell tag and no ghost, `moveball!`, which tests visibility and the quality floor only. The other
+  tests of `evaluate` cannot fail there: the moved simplices are the cones from `p` over the facets of the ball opposite
+  `p` (its link), which stay in place, with unchanged vertex sets and neighbors, so no simplex is repeated
+  (Proposition 1) and the facets match as before; the facets that move contain `p` and lie between two simplices of the
+  ball, inside one cell tag, so no surface changes; and the signed volumes of the cones over the closed link sum to a
+  value independent of the apex, so the volume of the cell tag is conserved. `relocate!` takes the new qualities from
+  the evaluation (the star of a ball has a simplex per simplex of the ball, in its order) and leaves the ball in place.
 - **Tags through operators:** each facet of `∂C` belongs to exactly one simplex of `C`, and the simplex inserted on it
   inherits that simplex's tag. This one rule carries cell tags and boundary tags (via ghosts) through every operator.
 
@@ -236,9 +275,10 @@ the operators unchanged and serial; only the order in which a pass processes its
 
 - **Lists:** the worker `(v - 1) % nw + 1` owns vertex `v` (`owner`). It lists the candidate edges `(v, w)`, `v < w`, of
   a pass (from the balls of its vertices, or sent to it by the workers scanning the simplices) and keeps their
-  rejections. One worker sorts its list by the key of the pass, as the serial schedule; several sort by classes of the
-  key (lengths in factors `2^¼`, qualities in steps of 0.05) and within a class by a hash of the edge (`scramble`), so
-  that the candidates of a round are spread over the mesh.
+  rejections; the active lists of collapse passes, which keep no rejections, list an edge from its lower end point
+  among the touched ones. One worker sorts its list by the key of the pass, as the serial schedule; several sort by
+  classes of the key (lengths in factors `2^¼`, qualities in steps of 0.05) and within a class by a hash of the edge
+  (`scramble`), so that the candidates of a round are spread over the mesh.
 - **Rounds:** a round takes the candidates left by the last one and new ones from the lists in turn, up to `ROUNDSIZE`
   per worker. The workers prepare them concurrently on the mesh as it is at the start of the round (the filters of the
   pass, and the vertices of the cavity); a serial step selects in order those whose cavities share no vertex with that
@@ -368,7 +408,9 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    but lowered the quasi-unit edges from 0.93 to 0.85 and the simplices above quality 0.8 from 45 to 28 %: the swap-outs
    that lower the local quality make room for later splits, so a change needs a decision on the schedule. Results still
    depend in the last bit on the platform and, in 3D, on the inlining of StaticArrays' 3 × 3 determinant; memory
-   locality (renumbering) is untried. Second round (2026-11-08; one thread on an AMD Ryzen 9 9950X, Julia 1.12; dumps of an adaptive loop for a moving front, time of one `adapt` against the commit before the round, cells in): 10.6 →
+   locality (renumbering) was untried then (see the third round). Second round (2026-11-08; one thread on an AMD Ryzen
+   9 9950X, Julia 1.12; dumps of an adaptive loop for a moving front, time of one `adapt` against the commit
+   before the round, cells in): 10.6 →
    7.7 s (2D, 0.50M), 29.5 → 18.4 s (3D, 0.43M), 37.2 → 27.0 s (4D, 0.22M), and single runs 56.4 → 39.3 s (2D, 2.03M),
    333 → 217 s (3D, 3.49M), 173 → 139 s (4D, 0.91M). The changes: threshold tests on edge lengths by the bounds of the
    logarithmic mean, no search for the surfaces of an edge with a uniform shell, no shell for edges whose rejection
@@ -379,7 +421,32 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    quality -0.028 to +0.001 (it scatters between nearby inputs). The lower bound of the 3D layer case in `test/adapt.jl`
    is 0.75 since this round, by maintainer decision: the swap factor gives 0.79, and the commit before the round
    scatters from 0.76 to 1.09 over the widths and iteration counts around that case. `locate` uses a deterministic
-   walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates).
+   walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates). Third round
+   (2026-12-08, one thread, Julia 1.13.4; every case
+   adapted from a Kuhn mesh through limited metrics to its target, then three moves of the front, against 8cf4eb3 in the
+   same job): the ODT smoothing step with the fast test of interior moves, Hilbert renumbering at construction, active
+   collapse lists, linear-time swap candidates, the lean schedule (see the deviations), and the cavity boundary and
+   swap-out rule of the swap-cost changes. Time of the suites (the adaptations to the target and three steps): small
+   66 → 35 s, graded small 130 → 61 s, medium 356 → 168 s, graded medium 541 → 226 s (per case 2D −38
+   to −66 %, 3D −45 to −63 %, 4D −47 to −64 %), graded large 3D and 4D 2066 → 703 s (3.4 to 4.0 M simplices in 3D
+   Linear; per case −60 to −71 %). Output: 10 to 35 % fewer simplices for the same metric on the graded cases (2D 24 to
+   35 %, ratio to the complexity 0.86 to 0.93 instead of 1.15 to 1.40; the ungraded 4D layer, which no mesh resolves, −1
+   to +4 %), quasi-unit edges within −0.7 to +0.6 points, worst quality higher in most cases (3D Linear 0.22 → 0.40),
+   mean quality higher on the 2D layers and within −0.013 elsewhere, errors of the linear interpolant scaled to equal
+   numbers of simplices equal or lower except +1 to +3 % (graded 3D layer, ungraded 3D sphere). The largest loss: the
+   graded 3D sphere, worst quality 0.22 → 0.15, mean 0.887 → 0.875, quasi-unit edges −0.6 points, at 4 to 6 % lower
+   errors. Pentatopes per second of the 4D steps: 14 700 → 37 100 (graded medium), 11 800 → 37 000 (graded large), 20
+   800 → 36 400 (medium). Renumbering alone, measured in 2D (where it lost up to 15 % with eq. 3.10), now gains 2 to 4 %. With 4 and 14 workers, graded medium: 2.2 and 5.0 times faster than
+   one worker (the baseline 2.8 and 5.8 times: the work per operation shrank more than the serial parts of the rounds);
+   the output changes by +0.4 to −11 % simplices (the 3D layers; the baseline −15 % on 2D Linear and the 3D layers),
+   quasi-unit edges by −0.3 to +0.01 points, mean quality by −0.007 to +0.001. Code: 1648 → 1805 lines (smoothing +66,
+   renumbering +60, about +11 from the swap-cost changes, schedule −4). With 2, 4 and 8 threads (medium, ungraded and
+   graded, one run at a time): 1.9 to 2.3 times faster than 8cf4eb3 with as many
+   threads, errors on the graded cases equal or lower in every case. Open regressions, by maintainer decision accepted
+   for the speed and left to future work: the graded 3D sphere at every thread count (quasi-unit edges −0.7 to −0.9
+   points, worst quality 0.18–0.22 → 0.12–0.15, simplices above 0.8 −3 to −4 points, errors 5 to 10 % lower); the
+   ungraded 2D layer of stretch 1000 with 8 threads (worst quality 0.58 → 0.014, H1 error +8.5 %; with 2 and 4 threads
+   it improves, and the baseline itself scatters from 0.15 to 0.58 there, since the ungraded layer is not resolved).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. **Parallel adaptation** (done for the passes, 2026-11-20; see "Parallel adaptation"): rounds of non-overlapping

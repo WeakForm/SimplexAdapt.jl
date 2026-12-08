@@ -44,7 +44,7 @@ function collapseedge!(ws::Workspace, a::Adaptation{d,N,T}, v0, v1; qmin = T(-In
     any(k -> v1 in a.cells[k], ws.cavity) || return false
     isempty(s0) || edgesurfaces!(ws, a, v0, v1) == s0 || return swapout!(ws)
     ℓmax == Inf || newedgelength(ws, a, v0, v1) <= ℓmax || return false
-    cavity!(ws, a)
+    cavity!(ws, a, v0)
     if !evaluate(ws, a, v1, a.x[v1], a.M[v1]; qmin).valid
         # an invisible star is swapped out (Caplan Alg. 3.4, line 18); the evaluation stops at the first new simplex
         # that fails a test, so visibility alone is tested apart
@@ -57,12 +57,14 @@ function collapseedge!(ws::Workspace, a::Adaptation{d,N,T}, v0, v1; qmin = T(-In
 end
 
 # the edges shorter than ℓt, each once with a simplex containing it, shortest first (Caplan Alg. 3.4, lines 4–8), in a
-# list per worker (see `candidates!`)
-function shortedges!(wk::Workers, a::Adaptation, ℓt)
+# list per worker (see `candidates!`); with since >= 0, only those with an end point touched after that time (see
+# `foreachedge`)
+function shortedges!(wk::Workers, a::Adaptation, ℓt, since = -1)
     foreachworker(wk) do w
         ws = wk.ws[w]
         edges = empty!(ws.edges)
-        foreachedge((l, L) -> maybeshorter(l, L, ℓt), ws, a, -1, w:length(wk.ws):length(a.x)) do ℓ, v, u, k
+        foreachedge((l, L) -> maybeshorter(l, L, ℓt), ws, a, since, w:length(wk.ws):length(a.x);
+                    both = false) do ℓ, v, u, k
             ℓ < ℓt && push!(edges, (ℓ, v, u, k))
         end
     end
@@ -77,18 +79,23 @@ higher one first), until a pass accepts no collapse (Caplan Alg. 3.4), with the 
 `process!`). Collapses must not create simplices of a quality below the worst one of the mesh at the start or `qmin`,
 whichever is lower, nor edges longer than `ℓmax` (see `collapseedge!`). With `swapout`, an edge whose collapses are
 both rejected, one of them by the hierarchy rule or by visibility, is swapped instead (see `swapedge!`), with the
-worst quality and the edge length range of the mesh at the start as bounds. With `debug`, the state is checked after
-every collapse and swap.
+worst quality and the edge length range of the mesh at the start as bounds. After the first iteration, only the edges
+with an end point touched since the previous iteration began are listed: the collapses and the swap of an edge depend
+only on the balls of its end points, and the bounds are fixed for the pass, so an edge left out was rejected on its
+current balls before. An edge whose ball changes during an iteration, before its turn, is evaluated in the next
+iteration and not in this one, which changes results; no edge is lost. With `debug`, the state is checked after every
+collapse and swap.
 """
 function collapseedges!(wk::Workers, a::Adaptation{d,N,T}; qmin = T(Inf), ℓmax = T(Inf), swapout = false,
                         debug = false) where {d,N,T}
     e = extremes(wk, a)
     qlimit = min(e.qmin, T(qmin))                                    # (Caplan Alg. 3.4, line 1)
     collapses, swaps = 0, 0
+    since, iteration = -1, a.clock[]                                 # the changes since the iteration before the last
     while true
         # a collapse removes v0 with its edges, a swap the edge (v, w) only; all other edges keep their lengths: an
-        # entry is stale only if its edge is gone (the new edges wait for the next pass)
-        edges = shortedges!(wk, a, sqrt(T(2)) / 2)
+        # entry is stale only if its edge is gone (the new edges wait for the next iteration)
+        edges = shortedges!(wk, a, sqrt(T(2)) / 2, since)
         # the cavity of a worker of a round: the balls of both end points (the shell of the edge is in them)
         function prepare(ws, i)
             ws.serial[] && return one(Int32)
@@ -114,6 +121,7 @@ function collapseedges!(wk::Workers, a::Adaptation{d,N,T}; qmin = T(Inf), ℓmax
         collapses += n
         swaps += s
         n == 0 && return (collapses, swaps)
+        since, iteration = iteration, a.clock[]
     end
 end
 

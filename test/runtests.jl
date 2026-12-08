@@ -8,6 +8,27 @@ using SimplexAdapt: relocate!, extremes, cellquality, worstquality, swapedge!, s
 
 include("meshes.jl")
 
+# ∂C of any cavity `ws.cavity`, by marks, with the outer simplices (as `cavity!` and `outer!`, which the package
+# needs only for balls and shells)
+function anycavity!(ws::Workspace{d,N}, a) where {d,N}
+    ws.applicable[] = 0
+    SimplexAdapt.reset!(ws.incavity, length(a.cells))
+    foreach(k -> SimplexAdapt.mark!(ws.incavity, k), ws.cavity)
+    empty!(ws.boundary)
+    uniform = true
+    for k in ws.cavity
+        c, n = a.cells[k], a.nbr[k]
+        uniform &= !isghost(c) && a.tag[k] == a.tag[ws.cavity[1]]
+        for i in 1:N
+            SimplexAdapt.ismarked(ws.incavity, n[i]) && continue
+            push!(ws.boundary, (; k, i = Int32(i), o = n[i], m = Int32(findfirst(==(k), a.nbr[n[i]]))))
+        end
+    end
+    ws.uniform[] = uniform
+    ws.outer[] = true
+    return ws.boundary
+end
+
 randspd(rng, d) = (A = @SMatrix(randn(rng, d, d)); SMatrix{d,d}(A * A' + 0.1I))
 
 # vertices of the regular simplex with unit edges in ℝ^d (columns of the centered standard simplex in ℝ^(d+1),
@@ -119,6 +140,7 @@ end
     include("operators.jl")
     include("collapse.jl")
     include("swap.jl")
+    include("smooth.jl")
     include("adapt.jl")
     include("parallel.jl")
 end

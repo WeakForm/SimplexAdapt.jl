@@ -118,7 +118,8 @@ count(l -> 1 / √2 <= l <= √2, ℓ) / length(ℓ)                  # the frac
 """
 function adapt(x, cells, metric; cell_tags = nothing, facets = nothing, facet_tags = nothing, frozen = nothing,
                threads = Threads.nthreads(), kwargs...)
-    a = Adaptation(vertexvector(x), cells, metric; cell_tags, facets, facet_tags, frozen)
+    # renumbered along the Hilbert curve for memory locality (the output is numbered anew anyway)
+    a = renumber!(Adaptation(vertexvector(x), cells, metric; cell_tags, facets, facet_tags, frozen))
     stats = adapt!(Workers(a, threads), a; kwargs...)
     return merge(extract(a), (; stats))
 end

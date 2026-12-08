@@ -90,6 +90,7 @@ struct Workspace{d,N,T}
     swapout::Base.RefValue{Bool}                 # the last split or collapse was rejected by a test after which
                                                  # Caplan swaps the edge out instead (see `swapout!`)
     inconsistent::Base.RefValue{Int}             # stars rejected by `connect!` (a bug if ever nonzero)
+    outer::Base.RefValue{Bool}                   # `outer!` has completed ∂C and marked C
 end
 
 function Workspace(a::Adaptation{d,N,T}, n = 1) where {d,N,T}
@@ -100,7 +101,7 @@ function Workspace(a::Adaptation{d,N,T}, n = 1) where {d,N,T}
                             [Tuple{T,Int32,Int32,Int32}[] for _ in 1:n], [Tuple{Int32,Int32,Int}[] for _ in 1:n],
                             Int32[], Int32[], Vector{Int32}[], Tuple{Int32,Int32,Int,Int,Int}[], Int32[], Bool[],
                             Ref(0), Tuple{Int32,Int32,Int,Int,Int}[], Int32[], zeros(Int, 3), Ref(true), Ref(false),
-                            Ref(false), Ref(zero(Int32)), Ref(false), Ref(0))
+                            Ref(false), Ref(zero(Int32)), Ref(false), Ref(0), Ref(false))
 end
 
 # reject a split or collapse at a test after which Caplan swaps the edge out instead (Alg. 3.4, lines 12–15, 18–21;
@@ -268,35 +269,43 @@ end
 
 # call f(ℓ, v, w, k) once for every edge (v, w), v < w, with its length ℓ and a simplex k containing it (f must not use
 # ws.ball or ws.vmarks), unless possible(l, L) is false for the end point lengths l <= L of the edge: then its length,
-# whose logarithmic mean is the expensive part, is not computed. With since >= 0, only the edges whose two end points
-# were touched after time since (a superset of the edges whose shell changed after it). Only the edges from the
-# vertices `vs`
-function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation, since = -1, vs = eachindex(a.x)) where {F,G}
+# whose logarithmic mean is the expensive part, is not computed. Only the edges from the vertices `vs`: each edge from
+# its lower end point. With since >= 0, only the edges whose two end points were touched after time since (a superset
+# of the edges whose shell changed after it), or with `both = false` one of them at least (a superset of the edges
+# whose balls changed after it), each from its lower touched end point
+function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation, since = -1, vs = eachindex(a.x);
+                     both = true) where {F,G}
+    touched(u) = since < 0 || a.vtouch[u] > since
     for v in vs
-        a.vcell[v] == 0 && continue
-        (since < 0 || a.vtouch[v] > since) || continue         # only edges touched since then
+        (a.vcell[v] == 0 || !touched(v)) && continue
         reset!(ws.vmarks, length(a.x))
         for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
-            (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
+            (w == 0 || w == v || ismarked(ws.vmarks, w)) && continue
             mark!(ws.vmarks, w)
-            (since < 0 || a.vtouch[w] > since) || continue
+            if w < v
+                (both || touched(w)) && continue                # listed from w
+            else
+                both && !touched(w) && continue
+            end
             l, L = endlengths(a.M[v], a.M[w], a.x[w] - a.x[v])
-            possible(l, L) && f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
+            possible(l, L) && f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), min(Int32(v), w), max(Int32(v), w), k)
         end
     end
     return nothing
 end
 
 """
-    cavity!(ws, a) -> ws.boundary
+    cavity!(ws, a, v, w = v) -> ws.boundary
 
-Mark the simplices of the cavity `ws.cavity` and collect its boundary `∂C`: the facets of its simplices whose
-neighbor is not in it, with the neighbor and its local index of the facet (Caplan's cache, p. 49).
+Collect the boundary `∂C` of the cavity `ws.cavity`, the ball of `v` (`w == v`) or the shell of the edge `(v, w)`: the
+facets of its simplices opposite `v` or `w`, with the simplex behind them (Caplan's cache, p. 49). Every other facet
+contains `v` (and `w`), so the simplex behind it is in the cavity: neither marks nor the outer simplices are needed,
+which most evaluations reject before they use them. The local index of a facet in its outer simplex and the marks of
+the simplices of `C` are set by `outer!`, which `evaluate` calls once the star is visible.
 """
-function cavity!(ws::Workspace{d,N}, a::Adaptation) where {d,N}
+function cavity!(ws::Workspace{d,N}, a::Adaptation, v, w = v) where {d,N}
     ws.applicable[] = 0
-    reset!(ws.incavity, length(a.cells))
-    foreach(k -> mark!(ws.incavity, k), ws.cavity)
+    ws.outer[] = false
     empty!(ws.boundary)
     t = a.tag[ws.cavity[1]]
     uniform = true
@@ -304,13 +313,22 @@ function cavity!(ws::Workspace{d,N}, a::Adaptation) where {d,N}
         c, n = a.cells[k], a.nbr[k]
         uniform &= !isghost(c) && a.tag[k] == t
         for i in 1:N
-            o = n[i]
-            ismarked(ws.incavity, o) && continue
-            m = findfirst(==(k), a.nbr[o])::Int
-            push!(ws.boundary, (; k, i = Int32(i), o, m = Int32(m)))
+            (c[i] == v || c[i] == w) && push!(ws.boundary, (; k, i = Int32(i), o = n[i], m = zero(Int32)))
         end
     end
     ws.uniform[] = uniform
+    return ws.boundary
+end
+
+# the local index of every facet of ∂C in its outer simplex, and the marks of the simplices of C (see `cavity!`)
+function outer!(ws::Workspace, a::Adaptation)
+    ws.outer[] && return ws.boundary
+    ws.outer[] = true
+    for (b, f) in enumerate(ws.boundary)
+        ws.boundary[b] = (; f.k, f.i, f.o, m = Int32(findfirst(==(f.k), a.nbr[f.o])::Int))
+    end
+    reset!(ws.incavity, length(a.cells))
+    foreach(k -> mark!(ws.incavity, k), ws.cavity)
     return ws.boundary
 end
 
@@ -350,9 +368,9 @@ isrejected(ws::Workspace, a::Adaptation, t) = t >= 0 && all(k -> a.stamp[k] <= t
 # the worker of n that owns vertex v: it lists the candidate edges (v, w), v < w, of a pass and keeps their rejections
 owner(v, n) = (v - 1) % n + 1
 
-# record that the operation on the edge (v, w) is rejected now
-rejected!(ws::Workspace, a::Adaptation, v, w) =
-    push!(ws.rejected[owner(v, length(ws.rejected))], (Int32(v), Int32(w), a.clock[]))
+# record that the operation on the edge (v, w) is rejected at time t: now, or for the rest of the pass (`typemax(Int)`)
+rejected!(ws::Workspace, a::Adaptation, v, w, t = a.clock[]) =
+    push!(ws.rejected[owner(v, length(ws.rejected))], (Int32(v), Int32(w), t))
 
 # merge the rejections after the first n (sorted) entries of the list r into them, sorted for `rejectiontime`, keeping
 # the latest entry of every edge (edges not listed in an iteration keep their rejection)
@@ -436,7 +454,7 @@ end
 Proposition 1 (Caplan p. 49): no simplex of the star `B(p, ∂C)` is already in the remainder `R` of the ball of `p`
 outside `C`. In a valid state, the vertices of a facet lie in exactly two simplices (invariant 3), so a simplex with
 the vertices of the new simplex on the facet `f` of `∂C` is the outer simplex of `f`, and no two new simplices have
-the same vertices: the test is whether the outer simplex of a facet is that facet joined to `p`. Needs `cavity!`.
+the same vertices: the test is whether the outer simplex of a facet is that facet joined to `p`. Needs `outer!`.
 """
 isunique(ws::Workspace, a::Adaptation, p) = !any(f -> a.cells[f.o][f.m] == p, ws.boundary)
 
@@ -592,6 +610,7 @@ function evaluate(ws::Workspace{d,N,T}, a::Adaptation, p, xp, Mp; qmin = T(-Inf)
     ws.applicable[] = 0
     invalid = Insertion(false, T(NaN), T(NaN), T(NaN), T(NaN), 0)
     star!(ws, a, p, xp, Mp; qmin) || return invalid
+    outer!(ws, a)
     isunique(ws, a, p) && connect!(ws, a, p) && conserves(ws, a, p, xp) || return invalid
     q, volume, count = T(Inf), zero(T), 0
     δp = det(Mp)
@@ -667,17 +686,18 @@ end
 """
     relocate!(ws, a, p, x, M, k)
 
-Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball re-inserted from
-`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1). The simplices of the ball of `p`
-get their new qualities and are stamped.
+Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball `ws.cavity`
+re-inserted from `p` at `x` (`evaluate`, or `moveball!` for a ball of one cell tag without ghosts): vertex smoothing,
+which leaves the topology unchanged (Caplan Alg. 3.1). The simplices of the ball get the qualities of the evaluation
+(the star of a ball has one simplex per simplex of the ball, in the same order) and are stamped.
 """
 function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
     ws.applicable[] = 0
     a.x[p], a.M[p], a.detM[p], a.bcell[p] = x, M, det(M), k
     t = ws.serial[] ? (a.clock[] += 1) : a.clock[]             # a round has one time (see `process!`)
-    for l in ball!(ws.ball, ws, a, p)
-        isghost(a.cells[l]) || (a.quality[l] = cellquality(a, a.cells[l]))
+    for (j, l) in enumerate(ws.cavity)
+        isghost(a.cells[l]) || (a.quality[l] = ws.starquality[j])
         a.stamp[l] = t
         touch!(a, a.cells[l], t)
     end

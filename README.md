@@ -10,7 +10,7 @@ Metric-based adaptation of simplicial meshes of any dimension in Julia, written 
 - Given a mesh and a Riemannian metric at its vertices, `adapt` returns a mesh whose edges have about unit length in
   the metric
 - Dimension-independent cavity operators after Caplan's thesis (MIT, 2019): edge split, edge collapse, edge swap and
-  vertex smoothing, with his schedule
+  vertex smoothing (by a Newton step on the anisotropic ODT energy), with a lean form of his schedule
 - Cell tags (subdomains and their interfaces), boundary facet tags and frozen vertices kept through adaptation
 - Metric utilities: the metric implied by a mesh and step limiting against it
 - `check` for the validity of a mesh, `edgelengths` and `qualities` in a metric
