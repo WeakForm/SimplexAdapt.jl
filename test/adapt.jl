@@ -145,7 +145,7 @@ end
     a, ws = kuhnstate(d == 4 ? 1 : 2, d, anisotropicmetric(d, d == 4 ? 0.3 : 0.2, d == 4 ? 0.6 : 0.4))
     stats = @inferred adapt!(ws, a; debug = true)
     @test [(p.stage, p.operator) for p in stats.passes] ==
-          [[(s, o) for s in (1, 1, 2, 2) for o in (:collapse, :split, :swap, :swap, :smooth)]; [(3, :swap), (3, :swap)]]
+          [(s, o) for s in (1, 1, 2, 2) for o in (:collapse, :split, :swap, :swap, :smooth)]
     @test sum(p -> p.operations, stats.passes) > 0
     @test stats.passes[end].cells == SimplexAdapt.ncells(a)
     @test stats.inconsistent == 0 && ws.inconsistent[] == 0
