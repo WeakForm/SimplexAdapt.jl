@@ -165,8 +165,8 @@ comment as `(Caplan eq. 2.17)`.
 - Smoothing rejects a move that gives a simplex of the ball a quality below both 0.4 and the worst quality of the
   ball before the move; Alg. 3.1 tests visibility only, and moves then flatten simplices without bound (measured with
   the edge forces of eq. 3.10; 3D Linear: worst quality 0.000, 96.4 % quasi-unit edges; with the test 0.107 and
-  98.7 %; 4D Linear: 0.027 and 94.0 % against 0.292 and 94.5 %). Rejecting any move that lowers the worst quality of the ball removes slivers as well but loses
-  mean quality in 4D (0.787 to 0.765).
+  98.7 %; 4D Linear: 0.027 and 94.0 % against 0.292 and 94.5 %). Rejecting any move that lowers the worst quality of
+  the ball removes slivers as well but loses mean quality in 4D (0.787 to 0.765).
 - The vertex implied metric (`implied_metric`) is the log-Euclidean mean (eq. 2.15) of the element implied metrics
   (eq. 2.19) of the ball, weighted by volume, instead of the minimizer of eq. 2.23 (an optimization over the whole
   mesh, with the edge length penalty eq. 2.22).
@@ -406,7 +406,9 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    but lowered the quasi-unit edges from 0.93 to 0.85 and the simplices above quality 0.8 from 45 to 28 %: the swap-outs
    that lower the local quality make room for later splits, so a change needs a decision on the schedule. Results still
    depend in the last bit on the platform and, in 3D, on the inlining of StaticArrays' 3 × 3 determinant; memory
-   locality (renumbering) was untried then (see the third round). Second round (2026-11-08; one thread on an AMD Ryzen 9 9950X, Julia 1.12; dumps of an adaptive loop for a moving front, time of one `adapt` against the commit before the round, cells in): 10.6 →
+   locality (renumbering) was untried then (see the third round). Second round (2026-11-08; one thread on an AMD Ryzen
+   9 9950X, Julia 1.12; dumps of an adaptive loop for a moving front, time of one `adapt` against the commit
+   before the round, cells in): 10.6 →
    7.7 s (2D, 0.50M), 29.5 → 18.4 s (3D, 0.43M), 37.2 → 27.0 s (4D, 0.22M), and single runs 56.4 → 39.3 s (2D, 2.03M),
    333 → 217 s (3D, 3.49M), 173 → 139 s (4D, 0.91M). The changes: threshold tests on edge lengths by the bounds of the
    logarithmic mean, no search for the surfaces of an edge with a uniform shell, no shell for edges whose rejection
@@ -417,7 +419,26 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    quality -0.028 to +0.001 (it scatters between nearby inputs). The lower bound of the 3D layer case in `test/adapt.jl`
    is 0.75 since this round, by maintainer decision: the swap factor gives 0.79, and the commit before the round
    scatters from 0.76 to 1.09 over the widths and iteration counts around that case. `locate` uses a deterministic
-   walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates). THIRD_ROUND
+   walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates). Third round
+   (2026-12-08, one thread, Julia 1.13.4; every case
+   adapted from a Kuhn mesh through limited metrics to its target, then three moves of the front, against 8cf4eb3 in the
+   same job): the ODT smoothing step with the fast test of interior moves, Hilbert renumbering at construction, active
+   collapse lists, linear-time swap candidates, the lean schedule (see the deviations), and the cavity boundary and
+   swap-out rule of the swap-cost changes. Time of the suites (the adaptations to the target and three steps): small
+   66 → 35 s, graded small 130 → 61 s, medium 356 → 168 s, graded medium 541 → 226 s (per case 2D −38
+   to −66 %, 3D −45 to −63 %, 4D −47 to −64 %), graded large 3D and 4D 2066 → 703 s (3.4 to 4.0 M simplices in 3D
+   Linear; per case −60 to −71 %). Output: 10 to 35 % fewer simplices for the same metric on the graded cases (2D 24 to
+   35 %, ratio to the complexity 0.86 to 0.93 instead of 1.15 to 1.40; the ungraded 4D layer, which no mesh resolves, −1
+   to +4 %), quasi-unit edges within −0.7 to +0.6 points, worst quality higher in most cases (3D Linear 0.22 → 0.40),
+   mean quality higher on the 2D layers and within −0.013 elsewhere, errors of the linear interpolant scaled to equal
+   numbers of simplices equal or lower except +1 to +3 % (graded 3D layer, ungraded 3D sphere). The largest loss: the
+   graded 3D sphere, worst quality 0.22 → 0.15, mean 0.887 → 0.875, quasi-unit edges −0.6 points, at 4 to 6 % lower
+   errors. Pentatopes per second of the 4D steps: 14 700 → 37 100 (graded medium), 11 800 → 37 000 (graded large), 20
+   800 → 36 400 (medium). Renumbering alone, measured in 2D (where it lost up to 15 % with eq. 3.10), now gains 2 to 4 %. With 4 and 14 workers, graded medium: 2.2 and 5.0 times faster than
+   one worker (the baseline 2.8 and 5.8 times: the work per operation shrank more than the serial parts of the rounds);
+   the output changes by +0.4 to −11 % simplices (the 3D layers; the baseline −15 % on 2D Linear and the 3D layers),
+   quasi-unit edges by −0.3 to +0.01 points, mean quality by −0.007 to +0.001. Code: 1648 → 1805 lines (smoothing +66,
+   renumbering +60, about +11 from the swap-cost changes, schedule −4).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 7. **Parallel adaptation** (done for the passes, 2026-11-20; see "Parallel adaptation"): rounds of non-overlapping
