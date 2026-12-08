@@ -23,7 +23,8 @@ The method of the package; its implementation in the thesis is avro.
   so that the limit does not depend on the coordinate axes.
 - The cavity operator (Sect. 3.2): a cavity (eq. 3.2) replaced by the star of a re-insertion vertex (eq. 3.3), valid
   if every new simplex is visible (eq. 3.4) and none is repeated (Proposition 1, p. 49). Used in `src/cavity.jl`.
-- The operators as choices of cavity and re-insertion vertex (Table 3.1): vertex smoothing (Alg. 3.1, eq. 3.10), edge
+- The operators as choices of cavity and re-insertion vertex (Table 3.1): vertex smoothing (Alg. 3.1; the step is the
+  ODT step below instead of eq. 3.10), edge
   swaps (Alg. 3.2, 3.3), edge collapse (Alg. 3.4) and edge split (Alg. 3.5), with the DOF control in 4D
   (pp. 53–54). Used in `src/smooth.jl`, `src/swap.jl`, `src/collapse.jl` and `src/split.jl`.
 - The schedule (Sect. 3.4, Alg. 3.6): collapses and splits with swaps when they are rejected (swapout), then swaps
@@ -72,6 +73,30 @@ parallel generation of anisotropic meshes. *Computer-Aided Design* 85, 53–67.
 ```
 
 </details>
+
+## Smoothing and memory locality
+
+These three are not in the publication collection yet (Chen & Xu and Chen, Sun & Xu as cited in Cao 2007, refs. 7
+and 8; Skilling from the literature of space-filling curves): only the ideas are taken, and the formulas in the code
+are derived there.
+
+**Chen, Xu (2004).** Optimal Delaunay triangulations. *Journal of Computational Mathematics* 22, 299–308.
+
+- Optimal Delaunay triangulations: meshes that minimize the error of the linear interpolant of `|x|²`, and vertex
+  smoothing that moves a vertex to the minimizer of that error over its ball. The smoothing step of `odtstep` is a
+  Newton step on this energy in the form `Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²` (the interpolation error of a quadratic on a
+  simplex), with the metric as Hessian (derived in the docstring of `odtstep`). Used in `src/smooth.jl`.
+
+**Chen, Sun, Xu (2007).** Optimal anisotropic meshes for minimizing interpolation errors in L^p-norm. *Mathematics of
+Computation*, 179–204.
+
+- The anisotropic setting: the interpolation error of a function with a given Hessian, a metric, as the energy that
+  optimal meshes minimize. Used in `src/smooth.jl` (the element metric as the Hessian of the quadratic).
+
+**Skilling (2004).** Programming the Hilbert curve. *AIP Conference Proceedings* 707, 381–387.
+
+- The Hilbert index of a point in `d` dimensions (the transpose form, `AxestoTranspose`, with the bits interleaved).
+  Used in `hilbertindex` (`src/renumber.jl`) to renumber vertices and simplices for memory locality.
 
 ## Metrics and unit meshes
 
