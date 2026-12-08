@@ -3,8 +3,7 @@
 # "Performance".
 
 # the index of the point with integer coordinates X (each in 0:2^b - 1) along the d-dimensional Hilbert curve of order
-# b (Skilling, Programming the Hilbert curve, AIP Conf. Proc. 707, 2004: `AxestoTranspose`, then the bits of the
-# transpose interleaved, most significant first)
+# b (Skilling:2004aa, `AxestoTranspose`, PDF p. 8, then the bits of the transpose interleaved, most significant first)
 function hilbertindex(X::NTuple{d,UInt64}, b) where {d}
     X = MVector(X)
     M = one(UInt64) << (b - 1)

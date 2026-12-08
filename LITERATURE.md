@@ -76,27 +76,76 @@ parallel generation of anisotropic meshes. *Computer-Aided Design* 85, 53–67.
 
 ## Smoothing and memory locality
 
-These three are not in the publication collection yet (Chen & Xu and Chen, Sun & Xu as cited in Cao 2007, refs. 7
-and 8; Skilling from the literature of space-filling curves): only the ideas are taken, and the formulas in the code
-are derived there.
+**Chen, Xu (2004).** Optimal Delaunay triangulations. *Journal of Computational Mathematics* 22(2), 299–308.
 
-**Chen, Xu (2004).** Optimal Delaunay triangulations. *Journal of Computational Mathematics* 22, 299–308.
+- Optimal Delaunay triangulations: meshes that minimize the error of the linear interpolant of `|x|²` (Def. 2.2, Thm.
+  2.3, 2.4 for `xᵗHx`, PDF p. 4), and vertex smoothing (eq. 1.3, PDF p. 2) that moves a vertex to the minimizer of that
+  error over its ball. The smoothing step of `odtstep` is a Newton step on this energy in the form
+  `Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²` (the interpolation error of a quadratic on a simplex), with the metric as Hessian
+  (derived in the docstring of `odtstep`). Used in `src/smooth.jl`.
 
-- Optimal Delaunay triangulations: meshes that minimize the error of the linear interpolant of `|x|²`, and vertex
-  smoothing that moves a vertex to the minimizer of that error over its ball. The smoothing step of `odtstep` is a
-  Newton step on this energy in the form `Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²` (the interpolation error of a quadratic on a
-  simplex), with the metric as Hessian (derived in the docstring of `odtstep`). Used in `src/smooth.jl`.
+<details><summary>BibTeX</summary>
+
+```bibtex
+@article{Chen:2004aa,
+  author  = {Chen, Long and Xu, Jinchao},
+  title   = {Optimal {Delaunay} Triangulations},
+  journal = {Journal of Computational Mathematics},
+  year    = {2004},
+  volume  = {22},
+  number  = {2},
+  pages   = {299--308},
+  doi     = {10.4208/jcm.v22.n2.p299}
+}
+```
+
+</details>
 
 **Chen, Sun, Xu (2007).** Optimal anisotropic meshes for minimizing interpolation errors in L^p-norm. *Mathematics of
-Computation*, 179–204.
+Computation* 76(257), 179–204.
 
 - The anisotropic setting: the interpolation error of a function with a given Hessian, a metric, as the energy that
-  optimal meshes minimize. Used in `src/smooth.jl` (the element metric as the Hessian of the quadratic).
+  optimal meshes minimize (the error bound by the edge vectors in the Hessian, Lemma 2.1, PDF p. 4). Used in
+  `src/smooth.jl` (the element metric as the Hessian of the quadratic).
+
+<details><summary>BibTeX</summary>
+
+```bibtex
+@article{Chen:2007aa,
+  author  = {Chen, Long and Sun, Pengtao and Xu, Jinchao},
+  title   = {Optimal Anisotropic Meshes for Minimizing Interpolation Errors in $L^p$-Norm},
+  journal = {Mathematics of Computation},
+  year    = {2007},
+  volume  = {76},
+  number  = {257},
+  pages   = {179--204},
+  doi     = {10.1090/S0025-5718-06-01896-5}
+}
+```
+
+</details>
 
 **Skilling (2004).** Programming the Hilbert curve. *AIP Conference Proceedings* 707, 381–387.
 
-- The Hilbert index of a point in `d` dimensions (the transpose form, `AxestoTranspose`, with the bits interleaved).
-  Used in `hilbertindex` (`src/renumber.jl`) to renumber vertices and simplices for memory locality.
+- The Hilbert index of a point in `d` dimensions (the transpose form, `AxestoTranspose`, PDF p. 8, with the bits
+  interleaved). Used in `hilbertindex` (`src/renumber.jl`) to renumber vertices and simplices for memory locality.
+
+<details><summary>BibTeX</summary>
+
+```bibtex
+@inproceedings{Skilling:2004aa,
+  author    = {Skilling, John},
+  title     = {Programming the {Hilbert} Curve},
+  booktitle = {Bayesian Inference and Maximum Entropy Methods in Science and Engineering: 23rd International Workshop},
+  series    = {AIP Conference Proceedings},
+  volume    = {707},
+  pages     = {381--387},
+  year      = {2004},
+  doi       = {10.1063/1.1751381}
+}
+```
+
+</details>
 
 ## Metrics and unit meshes
 

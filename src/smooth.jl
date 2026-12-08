@@ -1,5 +1,5 @@
 # Vertex smoothing (Caplan Alg. 3.1, p. 50; the step by anisotropic optimal Delaunay triangulation in edge form, after
-# Chen & Xu 2004 and Chen, Sun & Xu 2007): the ball of a vertex, re-inserted from the moved vertex. Design:
+# Chen:2004aa and Chen:2007aa): the ball of a vertex, re-inserted from the moved vertex. Design:
 # CONTRIBUTING.md, "Method", "Boundaries".
 
 const HALVINGS = 3       # a rejected step is halved up to this many times
@@ -83,10 +83,11 @@ The step of vertex `p` with its ball in `ws.cavity`: one Newton step on the anis
 the sum over the real simplices `τ` of the ball, `Mτ` its element metric (Caplan eq. 2.14) taken as constant. For one
 metric `M`, `|τ| L_τ / ((d+1)(d+2))` is the integral over `τ` of the error of the linear interpolant of the quadratic
 `|x|²_M`, so that `E` is, up to a constant factor and a term that does not depend on `p`, the energy of optimal Delaunay
-triangulations (Chen & Xu 2004), with the metric as the Hessian of the interpolated function (the anisotropic setting
-of Chen, Sun & Xu 2007); the ball volume is constant (`Σ_τ ∇|τ| = 0`), so `E` is quadratic in `p` with the Hessian
-`2(d+2) |Ω_p| M`, and the step reaches its minimizer, the ODT point in the coordinates `M^½ x`. With a metric per
-simplex, the gradient is exact,
+triangulations (Chen:2004aa, Def. 2.2 and Thm. 2.4, PDF p. 4; the smoothing condition eq. 1.3, PDF p. 2), with the
+metric as the Hessian of the interpolated function (the anisotropic setting of Chen:2007aa, Lemma 2.1, PDF p. 4); the
+ball volume is constant (`Σ_τ ∇|τ| = 0`), so `E` is quadratic in `p` with the Hessian `2(d+2) |Ω_p| M`, and the step
+reaches its minimizer, the ODT point in the coordinates `M^½ x`. With a metric
+per simplex, the gradient is exact,
 
     ∇E = Σ_τ (L_τ ∇|τ| + 2 |τ| Mτ Σ_{k ≠ p} (x_p - x_k)),
 

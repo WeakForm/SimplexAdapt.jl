@@ -191,7 +191,7 @@ comment as `(Caplan eq. 2.17)`.
   before its turn, waits for the next one, which changes results by order; no edge is lost: without swap-outs, no
   short edge with an accepted collapse remains at the end of a pass (tested).
 - Smoothing moves a vertex by a Newton step on the anisotropic ODT energy of its ball in edge form,
-  `E(p) = Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²_{Mτ}` (`odtstep`; after Chen & Xu 2004 and Chen, Sun & Xu 2007, see
+  `E(p) = Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²_{Mτ}` (`odtstep`; after Chen:2004aa and Chen:2007aa, see
   LITERATURE.md; derivation in the docstring), restricted to the tangent space of its surfaces (the `H`-orthogonal
   projection of the step), and halves a rejected step up to three times, instead of the edge forces of eq. 3.10 with
   `ω = 0.2` and one trial. The energy is that of the interpolation error of a
