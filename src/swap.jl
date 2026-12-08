@@ -87,31 +87,21 @@ function badedges!(wk::Workers{d,N}, a::Adaptation, qt, since = -1) where {d,N}
 end
 
 # every edge (q, v, w, k) of the list once, with its worst q, for the list of worker u of nw (the edges of the vertices
-# v = u, u + nw, ... up to nv): sorted by (v, w, q), each edge then from its first entry. A long list (the first
-# iteration of a pass) is grouped by v in linear time first, by a counting sort into tmp, so that only the short groups
-# are sorted
+# v = u, u + nw, ... up to nv): grouped by v in linear time by a counting sort through tmp, each group sorted by
+# (w, q), and each edge taken from its first entry. A pass lists its candidates in O(n) anyway (see `badedges!`)
 function uniqueedges!(edges, tmp, u, nw, nv)
-    bykey(e) = (e[2], e[3], e[1])
-    if length(edges) <= nv ÷ (4nw)
-        sort!(edges; alg = QuickSort, by = bykey)
-    else
-        group(v) = (v - u) ÷ nw + 1                  # the number of v among the vertices of the worker
-        start = zeros(Int, cld(nv, nw) + 1)          # after the sum: start[g] entries before group g
-        foreach(e -> start[group(e[2])+1] += 1, edges)
-        cumsum!(start, start)
-        resize!(tmp, length(edges))
-        foreach(e -> tmp[start[group(e[2])]+=1] = e, edges)
-        copyto!(edges, tmp)
-        empty!(tmp)
-        i = 1
-        while i <= length(edges)
-            j = i
-            while j < length(edges) && edges[j+1][2] == edges[i][2]
-                j += 1
-            end
-            sort!(view(edges, i:j); alg = QuickSort, by = bykey)
-            i = j + 1
-        end
+    group(v) = (v - u) ÷ nw + 1                      # the number of v among the vertices of the worker
+    ends = zeros(Int, cld(nv, nw) + 1)               # the entries before every group, then its last entry
+    foreach(e -> ends[group(e[2])+1] += 1, edges)
+    cumsum!(ends, ends)
+    resize!(tmp, length(edges))
+    foreach(e -> tmp[ends[group(e[2])]+=1] = e, edges)
+    copyto!(edges, tmp)
+    empty!(tmp)
+    lo = 1
+    for g in 1:length(ends)-1
+        sort!(view(edges, lo:ends[g]); alg = QuickSort, by = e -> (e[3], e[1]))
+        lo = ends[g] + 1
     end
     n = 0
     for e in edges                                   # the first entry of every edge is its worst
