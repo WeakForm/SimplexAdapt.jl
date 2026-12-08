@@ -268,20 +268,26 @@ end
 
 # call f(ℓ, v, w, k) once for every edge (v, w), v < w, with its length ℓ and a simplex k containing it (f must not use
 # ws.ball or ws.vmarks), unless possible(l, L) is false for the end point lengths l <= L of the edge: then its length,
-# whose logarithmic mean is the expensive part, is not computed. With since >= 0, only the edges whose two end points
-# were touched after time since (a superset of the edges whose shell changed after it). Only the edges from the
-# vertices `vs`
-function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation, since = -1, vs = eachindex(a.x)) where {F,G}
+# whose logarithmic mean is the expensive part, is not computed. Only the edges from the vertices `vs`: each edge from
+# its lower end point. With since >= 0, only the edges whose two end points were touched after time since (a superset
+# of the edges whose shell changed after it), or with `both = false` one of them at least (a superset of the edges
+# whose balls changed after it), each from its lower touched end point
+function foreachedge(f::F, possible::G, ws::Workspace, a::Adaptation, since = -1, vs = eachindex(a.x);
+                     both = true) where {F,G}
+    touched(u) = since < 0 || a.vtouch[u] > since
     for v in vs
-        a.vcell[v] == 0 && continue
-        (since < 0 || a.vtouch[v] > since) || continue         # only edges touched since then
+        (a.vcell[v] == 0 || !touched(v)) && continue
         reset!(ws.vmarks, length(a.x))
         for k in ball!(ws.ball, ws, a, v), w in a.cells[k]
-            (w <= v || ismarked(ws.vmarks, w)) && continue      # each edge from its lower vertex; skips the ghost
+            (w == 0 || w == v || ismarked(ws.vmarks, w)) && continue
             mark!(ws.vmarks, w)
-            (since < 0 || a.vtouch[w] > since) || continue
+            if w < v
+                (both || touched(w)) && continue                # listed from w
+            else
+                both && !touched(w) && continue
+            end
             l, L = endlengths(a.M[v], a.M[w], a.x[w] - a.x[v])
-            possible(l, L) && f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), Int32(v), w, k)
+            possible(l, L) && f(edgelength(a.M[v], a.M[w], a.x[w] - a.x[v]), min(Int32(v), w), max(Int32(v), w), k)
         end
     end
     return nothing

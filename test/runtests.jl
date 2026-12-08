@@ -119,6 +119,7 @@ end
     include("operators.jl")
     include("collapse.jl")
     include("swap.jl")
+    include("smooth.jl")
     include("adapt.jl")
     include("parallel.jl")
 end

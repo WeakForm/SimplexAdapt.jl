@@ -12,6 +12,7 @@ export adapt, check, edgelengths, qualities, implied_metric, limit_metric
 
 include("metric.jl")
 include("state.jl")
+include("renumber.jl")
 include("cavity.jl")
 include("background.jl")
 include("parallel.jl")
