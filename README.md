@@ -14,7 +14,7 @@ Metric-based adaptation of simplicial meshes of any dimension in Julia, written 
 - Cell tags (subdomains and their interfaces), boundary facet tags and frozen vertices kept through adaptation
 - Metric utilities: the metric implied by a mesh and step limiting against it
 - `check` for the validity of a mesh, `edgelengths` and `qualities` in a metric
-- Allocation-free kernels, 4–10 times faster than avro on one thread in 4D
+- Allocation-free kernels, 12–41 times faster than avro on one thread in 4D
 - Parallel passes on Julia's threads, 5–7.5 times faster on 16 cores than on one, deterministic for a fixed number of
   threads
 
@@ -58,23 +58,23 @@ returns the mesh with its tags, the metric at its vertices and statistics of eve
 
 ## Performance
 
-One thread of an AMD Ryzen 9 9950X, against avro (Caplan's C++ code) on identical inputs: the meshes and metrics of
-an anisotropic adaptive loop for a layer of width 0.03 in 2D, 3D and 4D, with 10² to 3.7 · 10⁶ cells
+One thread of an AMD Ryzen 9 9950X (Julia 1.13), against avro (Caplan's C++ code) on identical inputs: the meshes and
+metrics of an anisotropic adaptive loop for a layer of width 0.03 in 2D, 3D and 4D, with 10² to 3.7 · 10⁶ cells
 ([`docs/data`](docs/data)).
 
 | d | time per output cell | avro time / SimplexAdapt time | quasi-unit edges, SimplexAdapt / avro |
 |---|---|---|---|
-| 2 | 5.7–14 µs | 11–103 | 0.96–0.99 / 0.84–0.98 |
-| 3 | 25–48 µs | 4.8–18 | 0.95–0.98 / 0.82–0.94 |
-| 4 | 77–107 µs | 4.2–10 | 0.92–0.94 / 0.78–0.85 |
+| 2 | 2.7–5.8 µs | 16–229 | 0.93–0.99 / 0.84–0.98 |
+| 3 | 9.0–15 µs | 10–56 | 0.94–0.98 / 0.84–0.94 |
+| 4 | 22–30 µs | 12–41 | 0.92–0.95 / 0.78–0.85 |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/benchmark-dark.svg">
   <img alt="Time per adaptation and fraction of quasi-unit edges against the input size, SimplexAdapt and avro in 2D, 3D and 4D" src="docs/img/benchmark-light.svg">
 </picture>
 
-SimplexAdapt adapted every input, the largest (3.7 · 10⁶ to 7.3 · 10⁶ pentatopes) in 13 minutes. avro reached the
-1 h limit in 2D and 3D from 10⁶ cells on and crashed in 4D from 1.8 · 10⁶ cells on.
+SimplexAdapt adapted every input, the largest (3.7 · 10⁶ to 7.1 · 10⁶ pentatopes) in 3 minutes. avro reached the
+1 h limit in 2D from 0.9 · 10⁶ and in 3D from 1.7 · 10⁶ input cells on and crashed in 4D from 1.8 · 10⁶ cells on.
 
 ## Contributing
 
