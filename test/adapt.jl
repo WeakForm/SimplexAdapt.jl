@@ -61,12 +61,14 @@ end
 
 @testset "swapout, d = $d" for d in 2:4
     # random anisotropic metrics (`randmetric`): splits to √2 and smoothing, then the passes with swapout and a check
-    # after every operation: splits to 1, and collapses after the metric is scaled by 1/4
+    # after every operation: splits to 1, and collapses after the metric is scaled by 1/4. In 2D without smoothing and
+    # with more seeds: the smoothed 2D meshes are regular enough that hardly any collapse is rejected by the hierarchy
+    # rule or visibility (none in 24 seeds), so the swap-outs of collapses would not be covered
     swaps = zeros(Int, 2)
-    for seed in 1:(d == 4 ? 2 : 4)
+    for seed in 1:(d == 4 ? 2 : d == 3 ? 4 : 6)
         a, ws = kuhnstate(d == 4 ? 2 : 4, d, randmetric(Xoshiro(seed), d))
         splitedges!(ws, a, sqrt(2); qmin = 0)
-        smoothvertices!(ws, a)
+        d == 2 || smoothvertices!(ws, a)
         swaps[1] += splitedges!(ws, a, 1.0; qmin = 0, swapout = true, debug = true)[2]
         scalemetric!(a, 1 / 4)
         q0 = extremes(a).qmin

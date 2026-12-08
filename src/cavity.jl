@@ -667,17 +667,18 @@ end
 """
     relocate!(ws, a, p, x, M, k)
 
-Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball re-inserted from
-`p` at `x`: vertex smoothing, which leaves the topology unchanged (Caplan Alg. 3.1). The simplices of the ball of `p`
-get their new qualities and are stamped.
+Move vertex `p` to `x` with metric `M` and background simplex `k` after a valid evaluation of its ball `ws.cavity`
+re-inserted from `p` at `x` (`evaluate`, or `moveball!` for a ball of one cell tag without ghosts): vertex smoothing,
+which leaves the topology unchanged (Caplan Alg. 3.1). The simplices of the ball get the qualities of the evaluation
+(the star of a ball has one simplex per simplex of the ball, in the same order) and are stamped.
 """
 function relocate!(ws::Workspace, a::Adaptation, p, x, M, k)
     ws.applicable[] == p || error("relocate! needs a valid evaluation of the move of vertex $p")
     ws.applicable[] = 0
     a.x[p], a.M[p], a.detM[p], a.bcell[p] = x, M, det(M), k
     t = ws.serial[] ? (a.clock[] += 1) : a.clock[]             # a round has one time (see `process!`)
-    for l in ball!(ws.ball, ws, a, p)
-        isghost(a.cells[l]) || (a.quality[l] = cellquality(a, a.cells[l]))
+    for (j, l) in enumerate(ws.cavity)
+        isghost(a.cells[l]) || (a.quality[l] = ws.starquality[j])
         a.stamp[l] = t
         touch!(a, a.cells[l], t)
     end
