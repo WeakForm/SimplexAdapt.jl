@@ -421,6 +421,12 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    quality 0.18–0.22 → 0.12–0.15, simplices above quality 0.8 −3 to −4 points, at 5 to 10 % lower errors), and the
    ungraded 2D layer of stretch 1000 with 8 threads (worst quality 0.58 → 0.014, H1 error +8.5 %; with 2 and 4 threads
    it improves, and the earlier code itself scatters from 0.15 to 0.58 there, since the ungraded layer is not resolved).
+   The 4D layer of `test/adapt.jl` (about 1000 simplices, six limited steps) is tested in the metric of its last
+   adaptation since this round, by maintainer decision: in the target metric its quasi-unit edges fell from 0.84 ± 0.02
+   to 0.82 ± 0.03 over nearby widths, step counts and size ratios (0.78 on the test case itself with 1 and 8 threads;
+   worst 0.75), and the mean quality from 0.72 to 0.64, mostly from the ODT step; in the metric it was given it reaches
+   0.88 ± 0.01 (at least 0.85, with 1 to 8 threads). The limited iteration converges less closely to a target the mesh
+   cannot resolve, while `adapt` meets the metric it is given.
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
 6. **Parallel adaptation** (done for the passes, 2026-11-20; see "Parallel adaptation"): rounds of non-overlapping
