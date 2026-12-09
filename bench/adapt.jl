@@ -3,8 +3,9 @@
 #
 #     julia -t 16 --project bench/adapt.jl c007.bin c008.bin ...
 #
-# Dump format (written by the code that produced the inputs): Int64 d, nv, ne, nf; Float64 coordinates (d × nv); Int64 cells
-# ((d+1) × ne, 0-based, positively oriented); Int64 boundary facets (d × nf, 0-based) and their tags (nf); Float64
+# Each input is the mesh and target metric of one adaptation, written by the code that produced them (the inputs are
+# not part of the repository). Dump format, native byte order: Int64 d, nv, ne, nf; Float64 coordinates (d × nv); Int64
+# cells ((d+1) × ne, 0-based, positively oriented); Int64 boundary facets (d × nf, 0-based) and their tags (nf); Float64
 # metric (d(d+1)/2 × nv, upper triangle row by row).
 
 using SimplexAdapt, StaticArrays
