@@ -37,7 +37,7 @@ The package is small on purpose: the whole of `src/` should stay readable in one
 - **Internals** may use short local names where the math does (`x`, `M`, `κ`, `C` for a cavity), but no clever tricks.
 - **Dependencies:** Julia stdlibs and StaticArrays. Anything else is decided by the maintainers: propose it with a
   reason. No mesh or geometry frameworks.
-- Develop with Julia 1.13; `compat` allows 1.10.
+- Develop with Julia 1.13, which `compat` requires (on 1.10 several kernels allocate, and the allocation tests fail).
 
 ## Performance
 
