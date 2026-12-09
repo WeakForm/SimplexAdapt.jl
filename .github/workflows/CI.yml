@@ -1,0 +1,48 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ['*']
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  # cancel superseded runs of a pull request
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+jobs:
+  test:
+    name: Julia ${{ matrix.version }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions: # needed by julia-actions/cache to delete old caches
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.10', '1'] # the [compat] minimum and the latest release
+        os: [ubuntu-latest]
+        include:
+          - version: '1'
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      # The tests run on as many threads as the calling process has: once serial, once with parallel workers.
+      - name: Test on 1 thread
+        uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: false
+        env:
+          JULIA_NUM_THREADS: 1
+      - name: Test on 4 threads
+        if: ${{ !cancelled() }}
+        uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: false
+        env:
+          JULIA_NUM_THREADS: 4
