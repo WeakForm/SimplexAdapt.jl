@@ -24,9 +24,8 @@ The method of the package; its implementation in the thesis is avro.
 - The cavity operator (Sect. 3.2): a cavity (eq. 3.2) replaced by the star of a re-insertion vertex (eq. 3.3), valid
   if every new simplex is visible (eq. 3.4) and none is repeated (Proposition 1, p. 49). Used in `src/cavity.jl`.
 - The operators as choices of cavity and re-insertion vertex (Table 3.1): vertex smoothing (Alg. 3.1; the step is the
-  ODT step below instead of eq. 3.10), edge
-  swaps (Alg. 3.2, 3.3), edge collapse (Alg. 3.4) and edge split (Alg. 3.5), with the DOF control in 4D
-  (pp. 53–54). Used in `src/smooth.jl`, `src/swap.jl`, `src/collapse.jl` and `src/split.jl`.
+  ODT step below instead of eq. 3.10), edge swaps (Alg. 3.2, 3.3), edge collapse (Alg. 3.4) and edge split (Alg. 3.5),
+  with the DOF control in 4D (pp. 53–54). Used in `src/smooth.jl`, `src/swap.jl`, `src/collapse.jl` and `src/split.jl`.
 - The schedule (Sect. 3.4, Alg. 3.6): collapses and splits with swaps when they are rejected (swapout), then swaps
   and smoothing; the boundary closed by ghost simplices (Alg. 3.6, line 1). Used in `src/schedule.jl` and
   `src/state.jl`.

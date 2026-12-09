@@ -1,5 +1,8 @@
 # SimplexAdapt.jl
 
+[![CI](https://github.com/WeakForm/SimplexAdapt.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/WeakForm/SimplexAdapt.jl/actions/workflows/CI.yml?query=branch%3Amain)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/banner-dark.png">
   <img alt="Supersonic flow around a cylinder: density in the upper half, and in the lower half the adapted mesh, its triangles stretched along the shocks" src="docs/img/banner-light.png">
@@ -54,7 +57,11 @@ count(l -> 1 / √2 <= l <= √2, ℓ) / length(ℓ)
 
 Meshes can also be given as a `d × n` matrix of coordinates and a `(d + 1) × m` matrix of vertex numbers. `adapt`
 returns the mesh with its tags, the metric at its vertices and statistics of every pass. Every export has a docstring
-(`?adapt`). The mesh at the top comes from [`docs/circle.jl`](docs/circle.jl).
+(`?adapt`).
+
+The banner at the top is made by [`docs/banner.sh`](docs/banner.sh): a finite volume solution with MicroFE.jl on
+meshes adapted by SimplexAdapt.jl ([`docs/banner.jl`](docs/banner.jl)), rendered with ParaView
+([`docs/banner.py`](docs/banner.py)). It needs a checkout of MicroFE.jl, Gmsh and ParaView's `pvpython`.
 
 ## Performance
 
