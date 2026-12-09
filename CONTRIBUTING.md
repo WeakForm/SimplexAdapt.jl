@@ -50,8 +50,7 @@ The package is small on purpose: the whole of `src/` should stay readable in one
 - Memory locality: `adapt` renumbers the vertices and simplices of the new state, with the background mesh, along the
   Hilbert curve (`renumber!`), once: the balls and shells the operators visit then lie mostly in nearby memory. New
   items take free slots wherever they are, so the locality decays over an adaptation; renumbering before every stage
-  or pass was measured and not adopted. The result depends on the numbering, as it did on
-  the numbering of the input.
+  or pass was measured and not adopted. The result depends on the numbering, as it did on the numbering of the input.
 - Cached values (`detM`, `quality`) are computed by the same function as their recomputation, so that caching does not
   change results. A kernel inlined into several call sites must give the same result at each: StaticArrays' `dot` sums
   with `@simd`, which lets the compiler reorder and fuse the sum differently per call site, so the edge length and
@@ -70,8 +69,8 @@ The package is small on purpose: the whole of `src/` should stay readable in one
   `d = 2, 3, 4`.
 - `@inferred` holds on public entry points, and `@allocated == 0` for the operator kernels.
 - Throughput (from roadmap item 3 on): adapting the 4D benchmark of `bench/` produces at least 10 000 pentatopes per
-  second on one thread. This is about 25× avro, and the level at which metric remeshing can compete with bisection
-  plus an iterative solver in our 4D experiments (estimate from the avro runs of 2026-11; to be updated with measured
+  second on one thread. This is about 25× avro, and the level at which we estimate that metric remeshing can compete
+  with bisection plus an iterative solver in 4D (an estimate from avro runs, 2026-11, to be revised with measured
   solver times).
 - The line count change is reported.
 - Contracts (data layout, invariants, public API) change only by maintainer decision, and this file is updated with
@@ -134,8 +133,8 @@ comment as `(Caplan eq. 2.17)`.
   metric instead of the interpolated one (1.9 to 2.2 times).
 - The quality floor of splits and collapses (Alg. 3.5, line 27; Alg. 3.4, line 23) is the worst quality of the mesh
   at the start of the pass or 0.2, whichever is lower (`qsplit`, `qcollapse`; `Inf` gives the thesis rule). The thesis
-  rule blocks the refinement of meshes of uniform quality: from Kuhn meshes, the anisotropic test cases in 2D
-  and 3D and the 4D Linear case end at the initial mesh. Measured (2026-11-05; limiting loop of 8 adaptations, one
+  rule blocks the refinement of meshes of uniform quality: from Kuhn meshes, the anisotropic test cases in 2D and 3D
+  and the 4D Linear case end at the initial mesh. Measured (2026-11-05; limiting loop of 8 adaptations, one
   adaptation for the uniform cases; cells relative to the complexity, quasi-unit edges, worst quality) with fixed
   floors 0, 0.1, 0.2, 0.3: 0.2 is within the scatter of 0 and 0.1 in conformity and count and has the best worst
   quality in most cases (3D Linear: 98.9 % and 0.22 against 98.7 % and 0.11 for 0); 0.3 fails some cases (2D
@@ -159,9 +158,9 @@ comment as `(Caplan eq. 2.17)`.
   swapped out by a split pass is not evaluated again in that pass, even where a later swap recreates it: swap-outs
   need not raise the quality of their shell, and the same long edges were swapped back and forth while splits
   trickled in (4D layer, one thread: about 85 % of the long edges swapped out in every iteration, up to 11 times per
-  pass, for a few splits per iteration). Measured (2026-12-08): split passes 40 to 60 % and whole
-  adaptations 17 to 24 % faster in 4D, 0 to 4 % in 3D; quasi-unit edges -0.4 to +0.5 points, mean quality -0.004 to
-  +0.008, cells within 1 %.
+  pass, for a few splits per iteration). Measured (2026-12-08): split passes 40 to 60 % and whole adaptations 17 to
+  24 % faster in 4D, 0 to 4 % in 3D; quasi-unit edges -0.4 to +0.5 points, mean quality -0.004 to +0.008, cells within
+  1 %.
 - Smoothing rejects a move that gives a simplex of the ball a quality below both 0.4 and the worst quality of the
   ball before the move; Alg. 3.1 tests visibility only, and moves then flatten simplices without bound (measured with
   the edge forces of eq. 3.10; 3D Linear: worst quality 0.000, 96.4 % quasi-unit edges; with the test 0.107 and
@@ -191,21 +190,20 @@ comment as `(Caplan eq. 2.17)`.
   before its turn, waits for the next one, which changes results by order; no edge is lost: without swap-outs, no
   short edge with an accepted collapse remains at the end of a pass (tested).
 - Smoothing moves a vertex by a Newton step on the anisotropic ODT energy of its ball in edge form,
-  `E(p) = Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²_{Mτ}` (`odtstep`; after Chen:2004aa and Chen:2007aa, see
-  LITERATURE.md; derivation in the docstring), restricted to the tangent space of its surfaces (the `H`-orthogonal
-  projection of the step), and halves a rejected step up to three times, instead of the edge forces of eq. 3.10 with
-  `ω = 0.2` and one trial. The energy is that of the interpolation error of a
-  quadratic with the metric as Hessian, so the step equidistributes the mesh in the metric where eq. 3.10 only pulls
-  edges toward unit length. Measured (graded layers at equal numbers of simplices): errors
-  of the linear interpolant equal or lower except +2 % on the 3D layer, worst quality in 4D 1.6 to 2 times higher,
-  and a scatter of the results over vertex numberings 10 to 20 times smaller. In the schedule, the meshes have 10 to
-  35 % fewer simplices for the same metric (2D 25 to 35 %), at the same or better conformity (see roadmap item 3).
+  `E(p) = Σ_τ |τ| Σ_{i<j} |xᵢ - xⱼ|²_{Mτ}` (`odtstep`; after Chen:2004aa and Chen:2007aa, see LITERATURE.md;
+  derivation in the docstring), restricted to the tangent space of its surfaces (the `H`-orthogonal projection of the
+  step), and halves a rejected step up to three times, instead of the edge forces of eq. 3.10 with `ω = 0.2` and one
+  trial. The energy is that of the interpolation error of a quadratic with the metric as Hessian, so the step
+  equidistributes the mesh in the metric where eq. 3.10 only pulls edges toward unit length. Measured on graded layers
+  at equal numbers of simplices: errors of the linear interpolant equal or lower except +2 % on the 3D layer, worst
+  quality in 4D 1.6 to 2 times higher, and a scatter of the results over vertex numberings 10 to 20 times smaller. In
+  the schedule, the meshes have 10 to 35 % fewer simplices for the same metric (2D 25 to 35 %), at the same or better
+  conformity (see roadmap item 3).
 - The schedule runs the swaps below 0.8 for one iteration instead of five (p. 53) and leaves out the last swap passes
-  of Alg. 3.6 (lines 20–22). Measured with the ODT step (the medium 4D cases,
-  graded and ungraded, against the full swap schedule): 22 to 36 % less time, the same number of simplices within 1 %,
-  mean quality lower by 0.001 to 0.006, worst quality lower by 0.03 to 0.06 (0.37 to 0.40 → 0.31 to 0.35 on the
-  graded cases), errors of the linear interpolant 1 to 3 % higher; in 2D and 3D, 0.86 to 0.90 times the time at
-  equal quality (with eq. 3.10).
+  of Alg. 3.6 (lines 20–22). Measured with the ODT step on medium-size 4D cases, graded and ungraded, against the full
+  swap schedule: 22 to 36 % less time, the same number of simplices within 1 %, mean quality lower by 0.001 to 0.006,
+  worst quality lower by 0.03 to 0.06 (0.37 to 0.40 → 0.31 to 0.35 on the graded cases), errors of the linear
+  interpolant 1 to 3 % higher; in 2D and 3D (measured with eq. 3.10), 0.86 to 0.90 times the time at equal quality.
 - Geometric fidelity is checked by conservation (volume per cell tag, measure per surface), not by projection onto
   the geometry; cavities of one cell tag without ghosts skip it, since a visible star fills them exactly. A star that
   would turn a ghost into a real simplex (`p` beyond the boundary) is rejected.
@@ -354,8 +352,7 @@ the operators unchanged and serial; only the order in which a pass processes its
   `SVector`s, `Int32` vertex numbers and tags, the metric interpolated at the output vertices and `stats`
   (`AdaptStats`: time, operations, swapouts and cells of every pass). `threads` is the number of workers (see
   "Parallel adaptation"). `kwargs` are those of `adapt!`: `ℓ0`, `fdof`, `swapout`, `qsplit`, `qcollapse`, `ℓmax`,
-  `debug`. Type-stable for `SVector` input. Planned: `project` for curved
-  boundaries (roadmap item 8).
+  `debug`. Type-stable for `SVector` input. Planned: `project` for curved boundaries (roadmap item 7).
 - `check(x, cells; cell_tags, facets, facet_tags)`: validity of an input or output mesh.
 - Metric utilities: `implied_metric(x, cells)`, `limit_metric(M, Mimplied; href)` (Alg. 3.7). Planned:
   `optimal_metric(H, vol, complexity; p)` (`L^p`-optimal metric from vertex Hessians), `scale_metric` (to a target
@@ -388,79 +385,53 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    extraction of the output, Kuhn test meshes. No operators yet.
 2. **Operators** (done): cavity kernel with Proposition 1, smoothing, collapse, split, edge swaps; the schedule of
    Alg. 3.6 with swapout; `adapt` on planar boundaries; tests in `d = 2, 3, 4`.
-3. **Performance:** allocation-free kernels, profiling, the throughput gate; edge lists without sorting where
-   possible. Done (2026-11-05; one thread on an AMD Ryzen 9 9950X, Julia 1.12; cycles 3 to 5 of the 4D moving-front
-   benchmark and one avro input of 828k pentatopes): 5.7 → 1.9 s (13 800 pentatopes/s), 27.1 → 9.8 s (11 000/s),
-   120.1 → 44.4 s (9 970/s) and 289 → 99 s (9 810/s), the output bitwise identical to that of the changes before,
-   except for the fixed summation order of `quadratic`, which changed results within their scatter (on the four
-   inputs and Tesseract Linear 1: quasi-unit edges within 0.3 points, simplices above quality 0.8 within 1 point, mean
-   quality within 0.002; the worst quality and longest edge vary as between any two nearby inputs). The changes:
-   swap and split passes skip edges whose cavity is unchanged since their rejection (stamps), cached `det(M)` and
-   simplex qualities, one determinant per new simplex, Proposition 1 from the outer simplices, loops instead of nested
-   generators, quality tested as each new simplex is built, the edge length range of a swap pass recomputed only after
-   an extreme edge is swapped, shell seeds found without the whole ball. Profile of cycle 5 after them: swap passes
-   58 % (sorting the candidates 8 %, evaluations 20 %), split passes 30 % (swap-outs 14 %, `longedges!` with a ball per
-   vertex 8 %), smoothing 9 %, collapses 3 %. Known costs: the √2 split passes accept about 450 000 swap-outs on cycle
-   5 (730 000 on the avro input), the same edges again and again (up to 12 times per pass on cycle 4) while splits
-   trickle in; bounding the new edges of a swap-out by the length of the swapped edge cut them by 4 times on cycle 4 but
-   also the number of simplices by 4 %, and failed the layer test of `test/adapt.jl` (0.79 times the complexity);
-   bounding swap-outs by the worst quality of the shell instead of the mesh (no cycles) halved the split time on cycle 4
-   but lowered the quasi-unit edges from 0.93 to 0.85 and the simplices above quality 0.8 from 45 to 28 %: the swap-outs
-   that lower the local quality make room for later splits, so a change needs a decision on the schedule. Results still
-   depend in the last bit on the platform and, in 3D, on the inlining of StaticArrays' 3 × 3 determinant; memory
-   locality (renumbering) was untried then (see the third round). Second round (2026-11-08; one thread on an AMD Ryzen
-   9 9950X, Julia 1.12; dumps of an adaptive loop for a moving front, time of one `adapt` against the commit
-   before the round, cells in): 10.6 →
-   7.7 s (2D, 0.50M), 29.5 → 18.4 s (3D, 0.43M), 37.2 → 27.0 s (4D, 0.22M), and single runs 56.4 → 39.3 s (2D, 2.03M),
-   333 → 217 s (3D, 3.49M), 173 → 139 s (4D, 0.91M). The changes: threshold tests on edge lengths by the bounds of the
-   logarithmic mean, no search for the surfaces of an edge with a uniform shell, no shell for edges whose rejection
-   provably still holds (`untouched`), `connect!` by hashing, the powers of `quality` by `sqrt` and `cbrt`, the active
-   list and the improvement factor of swaps (see the deviations). The last three change results: in the input metric, on
-   the six inputs from 0.45M to 3.5M cells in, quasi-unit edges within -0.0001 to +0.0010, mean quality within -0.0002
-   to +0.0004, simplices above quality 0.8 within -0.0007 to +0.0035, output cells within -0.14 to +0.02 %, the worst
-   quality -0.028 to +0.001 (it scatters between nearby inputs). The lower bound of the 3D layer case in `test/adapt.jl`
-   is 0.75 since this round, by maintainer decision: the swap factor gives 0.79, and the commit before the round
-   scatters from 0.76 to 1.09 over the widths and iteration counts around that case. `locate` uses a deterministic
-   walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a stochastic walk terminates). Third round
-   (2026-12-08, one thread, Julia 1.13.4; every case
-   adapted from a Kuhn mesh through limited metrics to its target, then three moves of the front, against 8cf4eb3 in the
-   same job): the ODT smoothing step with the fast test of interior moves, Hilbert renumbering at construction, active
-   collapse lists, linear-time swap candidates, the lean schedule (see the deviations), and the cavity boundary and
-   swap-out rule of the swap-cost changes. Time of the suites (the adaptations to the target and three steps): small
-   66 → 35 s, graded small 130 → 61 s, medium 356 → 168 s, graded medium 541 → 226 s (per case 2D −38
-   to −66 %, 3D −45 to −63 %, 4D −47 to −64 %), graded large 3D and 4D 2066 → 703 s (3.4 to 4.0 M simplices in 3D
-   Linear; per case −60 to −71 %). Output: 10 to 35 % fewer simplices for the same metric on the graded cases (2D 24 to
-   35 %, ratio to the complexity 0.86 to 0.93 instead of 1.15 to 1.40; the ungraded 4D layer, which no mesh resolves, −1
-   to +4 %), quasi-unit edges within −0.7 to +0.6 points, worst quality higher in most cases (3D Linear 0.22 → 0.40),
-   mean quality higher on the 2D layers and within −0.013 elsewhere, errors of the linear interpolant scaled to equal
-   numbers of simplices equal or lower except +1 to +3 % (graded 3D layer, ungraded 3D sphere). The largest loss: the
-   graded 3D sphere, worst quality 0.22 → 0.15, mean 0.887 → 0.875, quasi-unit edges −0.6 points, at 4 to 6 % lower
-   errors. Pentatopes per second of the 4D steps: 14 700 → 37 100 (graded medium), 11 800 → 37 000 (graded large), 20
-   800 → 36 400 (medium). Renumbering alone, measured in 2D (where it lost up to 15 % with eq. 3.10), now gains 2 to 4 %. With 4 and 14 workers, graded medium: 2.2 and 5.0 times faster than
-   one worker (the baseline 2.8 and 5.8 times: the work per operation shrank more than the serial parts of the rounds);
-   the output changes by +0.4 to −11 % simplices (the 3D layers; the baseline −15 % on 2D Linear and the 3D layers),
-   quasi-unit edges by −0.3 to +0.01 points, mean quality by −0.007 to +0.001. Code: 1648 → 1805 lines (smoothing +66,
-   renumbering +60, about +11 from the swap-cost changes, schedule −4). With 2, 4 and 8 threads (medium, ungraded and
-   graded, one run at a time): 1.9 to 2.3 times faster than 8cf4eb3 with as many
-   threads, errors on the graded cases equal or lower in every case. Open regressions, by maintainer decision accepted
-   for the speed and left to future work: the graded 3D sphere at every thread count (quasi-unit edges −0.7 to −0.9
-   points, worst quality 0.18–0.22 → 0.12–0.15, simplices above 0.8 −3 to −4 points, errors 5 to 10 % lower); the
+3. **Performance:** allocation-free kernels, profiling, the throughput gate; edge lists without sorting where possible.
+   Done in three rounds:
+   - First round (2026-11-05; one thread on an AMD Ryzen 9 9950X, Julia 1.12; three cycles of a 4D moving-front
+     benchmark and one avro input of 828k pentatopes): 2.7 to 3.0 times faster, 9 800 to 13 800 pentatopes/s, the output
+     unchanged except for the fixed summation order of `quadratic` (changes within the scatter between nearby inputs).
+     The changes: swap and split passes skip edges whose cavity is unchanged since their rejection (stamps), cached
+     `det(M)` and simplex qualities, one determinant per new simplex, Proposition 1 from the outer simplices, quality
+     tested as each new simplex is built, the edge length range of a swap pass recomputed only after an extreme edge is
+     swapped, shell seeds found without the whole ball.
+   - Second round (2026-11-08; same machine; inputs of 0.2M to 3.5M cells in 2D, 3D and 4D dumped from an adaptive loop
+     for a moving front, see `bench/adapt.jl`): 1.2 to 1.6 times faster. The changes: threshold tests on edge lengths by
+     the bounds of the logarithmic mean, no search for the surfaces of an edge with a uniform shell, no shell for edges
+     whose rejection provably still holds (`untouched`), `connect!` by hashing, the powers of `quality` by `sqrt` and
+     `cbrt`, the active list and the improvement factor of swaps (see the deviations). The last three change results
+     little: quasi-unit edges and mean quality within 0.001, cells within 0.15 %, the worst quality by −0.028 to +0.001
+     (it scatters between nearby inputs). The lower bound of the 3D layer case in `test/adapt.jl` is 0.75 since this
+     round, by maintainer decision: the swap factor gives 0.79, and the code before the round scatters from 0.76 to 1.09
+     over the widths and iteration counts around that case.
+   - Third round (2026-12-08; one thread, Julia 1.13; 2D, 3D and 4D cases, graded and ungraded, each adapted from a Kuhn
+     mesh through limited metrics to its target, then three moves of the front): the ODT smoothing step with the fast
+     test of interior moves, Hilbert renumbering at construction, active collapse lists, linear-time swap candidates,
+     the lean schedule and the swap-out rule of split passes (see the deviations), and the cavity boundary of balls
+     and shells built from the facets opposite their center vertices. 1.9 to 2.9 times faster over the suites (per
+     case 38 to 71 % less time; 4D steps 11 800–20 800 → 36 400–37 100 pentatopes/s); with 2, 4 and 8 threads 1.9 to
+     2.3 times faster than before with as many threads. Output: 10 to 35 % fewer simplices for the same metric on the
+     graded cases, quasi-unit edges within −0.7 to +0.6 points, worst quality higher in most cases (3D Linear 0.22 →
+     0.40), errors of the linear interpolant at equal numbers of simplices equal or lower except +1 to +3 % on two 3D
+     cases. Code: 1648 → 1805 lines.
+
+   Known limitations: results depend in the last bit on the platform and, in 3D, on the inlining of StaticArrays' 3 × 3
+   determinant. `locate` uses a deterministic walk that can cycle on non-Delaunay meshes (bounded by `MAXWALK`; a
+   stochastic walk terminates). Two regressions of the third round were accepted for the speed, by maintainer decision,
+   and are left to future work: the graded 3D sphere at every thread count (quasi-unit edges −0.7 to −0.9 points, worst
+   quality 0.18–0.22 → 0.12–0.15, simplices above quality 0.8 −3 to −4 points, at 5 to 10 % lower errors), and the
    ungraded 2D layer of stretch 1000 with 8 threads (worst quality 0.58 → 0.014, H1 error +8.5 %; with 2 and 4 threads
-   it improves, and the baseline itself scatters from 0.15 to 0.58 there, since the ungraded layer is not resolved).
+   it improves, and the earlier code itself scatters from 0.15 to 0.58 there, since the ungraded layer is not resolved).
 4. **Metric utilities** and `extrude`. Done: `implied_metric`, `limit_metric`.
 5. **MicroFE.jl extension** (in MicroFE.jl, by maintainer decision there).
-7. **Parallel adaptation** (done for the passes, 2026-11-20; see "Parallel adaptation"): rounds of non-overlapping
-   cavities instead of partitions with frozen interfaces (after Loseille): the 4D inputs of the moving-front problem have
-   about 20 pentatopes per vertex, so a part per thread would be only a few vertices wide, and most cavities would cross
-   an interface. Measured on the AMD Ryzen 9 9950X (16 cores, Julia 1.13, threads pinned with `JULIA_EXCLUSIVE=1`;
-   dumps of the front problem, against main on one thread): 2D 0.44M cells in 6.48 s → 1.22 s on 16 threads (5.3×),
-   3D 0.43M 19.0 → 2.95 s (6.5×), 4D 0.22M 25.6 → 4.01 s (6.4×); 2D 1.95M 36.9 → 6.92 s (5.3×), 3D 3.49M 219 → 31.2 s
-   (7.0×), 4D 0.91M 129 → 17.1 s (7.5×); 8 threads 3.6× to 4.7×. One worker gives the output of main bit for bit
-   (except for the last bit in 3D, see "Performance") and is 1 to 3 % slower. With 16 workers, quasi-unit edges in the
-   input metric change by -0.0018 to +0.0010 and mean quality by -0.0019 to -0.0006 (output cells within 0.7 %). Known
-   costs at 16 threads (4D 0.22M): commits 47 %, preparations 21 %, the serial selection 9 %, lists and rejections
-   between rounds 18 %; workers wait at the barrier for about a sixth of the time. The work per operation is about 1.5
-   times that of one thread: rebuilt cavities, candidates prepared again after their cavity changed, and the lower
-   clock and shared caches of 16 busy cores. Larger rounds lose more preparations; 32 to 96 candidates per worker
-   differ by a few percent.
-8. Later, by demand: curved boundaries through `project`, moving space-time domains.
+6. **Parallel adaptation** (done for the passes, 2026-11-20; see "Parallel adaptation"): rounds of non-overlapping
+   cavities instead of partitions with frozen interfaces (after Loseille): 4D meshes have about 20 pentatopes per
+   vertex, so a part per thread would be only a few vertices wide, and most cavities would cross an interface. Measured
+   on the AMD Ryzen 9 9950X (16 cores, Julia 1.13, threads pinned with `JULIA_EXCLUSIVE=1`; the moving-front inputs of
+   item 3, 0.2M to 3.5M cells, against one thread): 5.3 to 7.5 times faster on 16 threads (4D 0.91M cells: 129 →
+   17.1 s), 3.6 to 4.7 times on 8. One worker gives the serial output bit for bit (except for the last bit in 3D, see
+   "Performance") and is 1 to 3 % slower. With 16 workers, quasi-unit edges change by -0.0018 to +0.0010 and mean
+   quality by -0.0019 to -0.0006 (output cells within 0.7 %). Known costs at 16 threads: the work per operation is about
+   1.5 times that of one thread (rebuilt cavities, candidates prepared again after their cavity changed, the lower clock
+   and shared caches of 16 busy cores), and workers wait at the barrier for about a sixth of the time. 32 to 96
+   candidates per worker and round differ by a few percent.
+7. Later, by demand: curved boundaries through `project`, moving space-time domains.
