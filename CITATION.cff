@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+title: SimplexAdapt.jl
+abstract: Metric-based adaptation of simplicial meshes of any dimension in Julia, written for 4D space-time meshes (3D + t).
+authors:
+  - given-names: Jan Niklas
+    family-names: Schmäke
+version: 0.1.0
+license: MIT
+repository-code: https://github.com/WeakForm/SimplexAdapt.jl
+type: software
