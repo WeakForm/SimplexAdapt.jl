@@ -5,7 +5,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/banner-dark.png">
-  <img alt="Supersonic flow around a cylinder: density in the upper half, and in the lower half the adapted mesh, its triangles stretched along the shocks" src="docs/img/banner-light.png">
+  <img alt="Mach 10 flow around an Orion-like capsule, seen from upstream and above: the meridian plane lies flat, with the density on its far half, where the bow shock wraps around the heat shield, and on its near half the adapted mesh, its cells shaded by size, refined along the shock and in the wake" src="docs/img/banner-light.png">
 </picture>
 
 Metric-based adaptation of simplicial meshes of any dimension in Julia, written for 4D space-time meshes (3D + t).
