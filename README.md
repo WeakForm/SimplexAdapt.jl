@@ -27,7 +27,7 @@ package depends only on StaticArrays and the standard library.
 ## Installation
 
 ```julia
-using Pkg; Pkg.add(url = "https://github.com/WeakForm/SimplexAdapt.jl")
+using Pkg; Pkg.add("SimplexAdapt")
 ```
 
 ## Example
