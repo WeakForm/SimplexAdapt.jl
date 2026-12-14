@@ -168,9 +168,6 @@ qualities(a::Adaptation) = cellqualities(a.x, realcells(a), a.M)
 
 realcells(a::Adaptation) = [c for c in a.cells if !isfree(c) && !isghost(c)]
 
-function lengths(x, cells::Vector{SVector{N,Int32}}, M) where {N}
-    edges = unique!(sort!([minmax(c[i], c[j]) for c in cells for j in 2:N for i in 1:j-1]))
-    return [edgelength(M[v], M[w], x[w] - x[v]) for (v, w) in edges]
-end
+lengths(x, cells, M) = [edgelength(M[v], M[w], x[w] - x[v]) for (v, w) in edgelist(cells)]
 
 cellqualities(x, cells, M) = [abs(quality(x[c], elementmetric(M[c])...)) for c in cells]

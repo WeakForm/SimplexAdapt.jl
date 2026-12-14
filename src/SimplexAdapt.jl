@@ -8,7 +8,7 @@ module SimplexAdapt
 
 using LinearAlgebra, StaticArrays
 
-export adapt, check, edgelengths, qualities, implied_metric, limit_metric
+export adapt, check, edgelengths, qualities, implied_metric, limit_metric, intersect_metric, gradate_metric
 
 include("metric.jl")
 include("state.jl")

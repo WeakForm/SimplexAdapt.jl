@@ -189,10 +189,34 @@ for _ in 1:10
 end
 ```
 
-SimplexAdapt does not limit the gradation of a metric, the rate at which the requested size changes in space:
-`limit_metric` limits the step from the mesh to the target, not the variation of the target. Where the size changes
-faster than a mesh can follow, the edges can only approximate unit length; bound the sizes and their variation when
-building the metric, as `layer` does.
+`limit_metric` limits the step from the mesh to the target, not the variation of the target in space: that is the
+gradation of the metric, below.
+
+## Gradation and intersection
+
+Where the requested size changes faster than a mesh can follow, as across the jump of a layer, the edges can only
+approximate unit length and the simplices in between are poorly shaped. [`gradate_metric`](@ref) refines the metric
+there so that the size grows by at most a factor `1 + ln β` per edge of unit length (about 1.4 for the default
+`β = 1.5`), in every direction (Alauzet's metric-space gradation): a vertex with a fine size asks its neighbors for
+that size grown along the edge, with the shape of its metric kept. The result is never coarser than the input. Grade
+the target before limiting it:
+
+```julia
+jump(p) = abs(n ⋅ p - 1 / √2) < 0.01 ? n * n' / 0.002^2 + t * t' / 0.05^2 : isotropic(0.05)
+mesh = (; x, cells, facets, facet_tags)
+for _ in 1:10
+    M = limit_metric(gradate_metric(mesh.x, mesh.cells, jump.(mesh.x)), implied_metric(mesh.x, mesh.cells))
+    global mesh = adapt(mesh.x, mesh.cells, M; mesh.facets, mesh.facet_tags)
+end
+```
+
+[`intersect_metric`](@ref) combines two metrics at a point into one that is at least as fine as both in every
+direction and, in their common principal directions, no finer than the finer of the two: for example a size requested
+by a solution and a bound from the geometry:
+
+```julia
+intersect_metric(layer(SVector(0.5, 0.5)), isotropic(0.01))
+```
 
 ## Threads and determinism
 

@@ -17,7 +17,8 @@ Metric-based adaptation of simplicial meshes of any dimension in Julia, written 
 - Dimension-independent cavity operators after Caplan's thesis (MIT, 2019): edge split, edge collapse, edge swap and
   vertex smoothing (by a Newton step on the anisotropic ODT energy), with a lean form of his schedule
 - Cell tags (subdomains and their interfaces), boundary facet tags and frozen vertices kept through adaptation
-- Metric utilities: the metric implied by a mesh and step limiting against it
+- Metric utilities: the metric implied by a mesh, step limiting against it, intersection of metrics and size
+  gradation (Alauzet's metric-space law)
 - `check` for the validity of a mesh, `edgelengths` and `qualities` in a metric
 - Allocation-free kernels, 12–41 times faster than avro on one thread in 4D
 - Parallel passes on Julia's threads, 5–7.5 times faster on 16 cores than on one, deterministic for a fixed number of

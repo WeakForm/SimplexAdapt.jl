@@ -73,6 +73,38 @@ parallel generation of anisotropic meshes. *Computer-Aided Design* 85, 53–67.
 
 </details>
 
+## Metric fields
+
+**Alauzet (2010).** Size gradation control of anisotropic meshes. *Finite Elements in Analysis and Design* 46(1–2),
+181–202.
+
+- The intersection of two metrics by simultaneous reduction: the larger eigenvalue in their common principal
+  directions (Sect. 2.3.1, PDF pp. 3–4); the intersection of more than two depends on the order (Remark 2.2). Used in
+  `intersect_metric` (`src/metric.jl`), computed from `M₁^-½ M₂ M₁^-½` instead of `M₁⁻¹ M₂`.
+- Size gradation with the metric-space law: every vertex grows its metric along an edge by `η² = (1 + ℓₚ(pq) ln β)⁻²`
+  with the length in its own metric (eq. 9, PDF p. 6), and every vertex metric is intersected with the grown metrics of
+  its neighbors until nothing changes (eq. 11 and the algorithm of Sect. 5.1, PDF p. 7). Used in `gradate_metric`
+  (`src/metricfield.jl`), which reduces all vertices of an iteration at once instead of edge by edge (see the
+  deviations in `CONTRIBUTING.md`). The physical-space, mixed and exp-metric-space laws (eqs. 10, 12, Sect. 6.2) are
+  not used.
+
+<details><summary>BibTeX</summary>
+
+```bibtex
+@article{Alauzet:2010aa,
+  author  = {Alauzet, Fr{\'e}d{\'e}ric},
+  title   = {Size Gradation Control of Anisotropic Meshes},
+  journal = {Finite Elements in Analysis and Design},
+  year    = {2010},
+  volume  = {46},
+  number  = {1--2},
+  pages   = {181--202},
+  doi     = {10.1016/j.finel.2009.06.028}
+}
+```
+
+</details>
+
 ## Smoothing and memory locality
 
 **Chen, Xu (2004).** Optimal Delaunay triangulations. *Journal of Computational Mathematics* 22(2), 299–308.
