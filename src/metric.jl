@@ -56,6 +56,63 @@ Matrix logarithm of a symmetric positive definite matrix and exponential of a sy
 spdlog(M::SMatrix) = spdmap(log, M)
 spdexp(L::SMatrix) = spdmap(exp, L)
 
+"""
+    relative(Mi, M) -> (R, P)
+
+`R = Mᵢ^½` and the metric `M` relative to `Mᵢ`, `P = Mᵢ^-½ M Mᵢ^-½` (symmetrized), so that `M = R P R`. The eigenvalues
+of `P` are the squared ratios of the lengths in `M` to those in `Mᵢ` along the common principal directions
+`Mᵢ^-½ uₖ` of the two metrics (`uₖ` the eigenvectors of `P`; the simultaneous reduction of Alauzet Sect. 2.3.1).
+"""
+function relative(Mi::SMatrix, M::SMatrix)
+    λ, Q = symeigen(Mi)
+    all(>(0), λ) || throw(ArgumentError("the metric is not positive definite: $Mi"))
+    R = Q * Diagonal(sqrt.(λ)) * Q'
+    Rinv = Q * Diagonal(1 ./ sqrt.(λ)) * Q'
+    P = Rinv * M * Rinv
+    return R, (P + P') / 2
+end
+
+"""
+    intersection(M1, M2, tol) -> (M, changed)
+
+The intersection of two metrics (Alauzet Sect. 2.3.1, PDF pp. 3–4): in the common principal directions of `M1` and `M2`
+the larger of their eigenvalues, `M = M1^½ max(P, I) M1^½` with `P` the metric `M2` relative to `M1` (`relative`) and
+`max` applied to its eigenvalues. Alauzet diagonalizes `M1⁻¹ M2` instead, with the same result; `P` is symmetric, so
+that the Jacobi rotations of `symeigen` apply, and its eigenvectors are orthonormal even where eigenvalues coincide.
+If `M2` is at most `1 + tol` times `M1` in every direction, `M1` itself is returned and `changed` is false; if it is
+at least `1 - tol` times `M1` in every direction, `M2` itself.
+"""
+function intersection(M1::SMatrix{d,d,T}, M2::SMatrix{d,d,T}, tol) where {d,T}
+    R, P = relative(M1, M2)
+    μ, U = symeigen(P)
+    all(>(0), μ) || throw(ArgumentError("the metric is not positive definite: $M2"))
+    maximum(μ) <= 1 + tol && return M1, false
+    minimum(μ) >= 1 - tol && return M2, true
+    M = R * (U * Diagonal(max.(μ, one(T))) * U') * R
+    return (M + M') / 2, true
+end
+
+"""
+    intersect_metric(A, B) -> SMatrix
+
+The intersection of two metrics (Alauzet Sect. 2.3.1, PDF pp. 3–4): a metric at least as fine as both in every
+direction, by simultaneous reduction: in the directions in which both are diagonal, the larger of their eigenvalues.
+Its unit ball lies in the intersection of their unit balls; Alauzet characterizes it as the largest such ellipsoid.
+
+`A` and `B` are symmetric positive definite static matrices (`SMatrix`) of the same size; the result is symmetric
+positive definite. Guarantees: `A` itself is returned if `B` is coarser than `A` up to a relative `√eps` in every
+direction (`B ≤ (1 + √eps) A` as quadratic forms), so equal and nearly equal metrics give `A`; likewise `B` if it is the
+finer one; otherwise the result is at least as fine as both up to round-off and equals the intersection computed with
+the arguments swapped up to round-off. Allocation-free; for intersecting a field, broadcast:
+`intersect_metric.(M1, M2)`.
+
+The intersection of more than two metrics, taken one after the other, depends on the order (Alauzet Remark 2.2).
+"""
+function intersect_metric(A::StaticMatrix{d,d,<:Real}, B::StaticMatrix{d,d,<:Real}) where {d}
+    T = float(promote_type(eltype(A), eltype(B)))
+    return first(intersection(SMatrix{d,d,T}(A), SMatrix{d,d,T}(B), sqrt(eps(T))))
+end
+
 # eᵗ M e, summed in a fixed order: StaticArrays' `dot` sums with `@simd`, which lets the compiler reorder and fuse the
 # sum differently wherever it is inlined, so that the same length or quality could differ in the last bit between call
 # sites (and a cached value from its recomputation)

@@ -58,11 +58,8 @@ metricdimension(M::AbstractVector) = isempty(M) ? throw(ArgumentError("no metric
 function limitmetric(Mt::Vector{SMatrix{d,d,T,L}}, Mi::Vector{SMatrix{d,d,T,L}}, href) where {d,T,L}
     b = T(href)^2                    # the bound of the eigenvalues of exp(s)
     return map(Mt, Mi) do Mt, Mi
-        λ, Q = symeigen(Mi)
-        R = Q * Diagonal(sqrt.(λ)) * Q'                                    # Mᵢ^½
-        Rinv = Q * Diagonal(1 ./ sqrt.(λ)) * Q'
-        P = Rinv * Mt * Rinv                                               # exp(s) (Caplan Alg. 3.7, line 5)
-        M = R * spdmap(μ -> clamp(μ, 1 / b, b), (P + P') / 2) * R         # lines 6–7, 7 as the inverse of 5
+        R, P = relative(Mi, Mt)                                    # Mᵢ^½ and exp(s) (Caplan Alg. 3.7, line 5)
+        M = R * spdmap(μ -> clamp(μ, 1 / b, b), P) * R             # lines 6–7, 7 as the inverse of 5
         (M + M') / 2
     end
 end
