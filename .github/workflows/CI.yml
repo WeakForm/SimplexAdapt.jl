@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['1.13', '1'] # the [compat] minimum and the latest release
+        version: ['min-patch', '1'] # the oldest patch release [compat] allows, and the latest release
         os: [ubuntu-latest]
         include:
           - version: '1'
