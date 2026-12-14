@@ -14,9 +14,10 @@ jobs:
     name: Julia ${{ matrix.version }}, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    permissions: # needed by julia-actions/cache to delete old caches
-      actions: write
+    permissions:
+      actions: write # julia-actions/cache deletes old caches
       contents: read
+      id-token: write # codecov-action authenticates by OIDC
     strategy:
       fail-fast: false
       matrix:
@@ -35,14 +36,16 @@ jobs:
       # The tests run on as many threads as the calling process has: once serial, once with parallel workers.
       - name: Test on 1 thread
         uses: julia-actions/julia-runtest@v1
-        with:
-          coverage: false
         env:
           JULIA_NUM_THREADS: 1
       - name: Test on 4 threads
         if: ${{ !cancelled() }}
         uses: julia-actions/julia-runtest@v1
-        with:
-          coverage: false
         env:
           JULIA_NUM_THREADS: 4
+      # coverage of both runs (the serial and the parallel code paths)
+      - uses: julia-actions/julia-processcoverage@v1
+      - uses: codecov/codecov-action@v7
+        with:
+          files: lcov.info
+          use_oidc: true
