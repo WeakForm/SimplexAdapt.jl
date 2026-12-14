@@ -2,11 +2,12 @@
 
 [![CI](https://github.com/WeakForm/SimplexAdapt.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/WeakForm/SimplexAdapt.jl/actions/workflows/CI.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/WeakForm/SimplexAdapt.jl/graph/badge.svg)](https://codecov.io/gh/WeakForm/SimplexAdapt.jl)
+[![Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://simplexadapt.weakform.org/stable/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/banner-dark.png">
-  <img alt="Mach 10 flow around an Orion-like capsule, seen from upstream and above: the meridian plane lies flat, with the density on its far half, where the bow shock wraps around the heat shield, and on its near half the adapted mesh, its cells shaded by size, refined along the shock and in the wake" src="docs/img/banner-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/src/assets/banner-dark.png">
+  <img alt="Mach 10 flow around an Orion-like capsule, seen from upstream and above: the meridian plane lies flat, with the density on its far half, where the bow shock wraps around the heat shield, and on its near half the adapted mesh, its cells shaded by size, refined along the shock and in the wake" src="docs/src/assets/banner-light.png">
 </picture>
 
 Metric-based adaptation of simplicial meshes of any dimension in Julia, written for 4D space-time meshes (3D + t).

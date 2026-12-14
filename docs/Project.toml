@@ -1,0 +1,9 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+SimplexAdapt = "f43605f2-6a53-46c0-aae7-75e1b793f14c"
+
+[sources]
+SimplexAdapt = {path = ".."}
+
+[compat]
+Documenter = "1"
