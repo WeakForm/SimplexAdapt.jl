@@ -1,6 +1,6 @@
 name = "SimplexAdapt"
 uuid = "f43605f2-6a53-46c0-aae7-75e1b793f14c"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["Jan Niklas Schmäke"]
 
 [deps]
