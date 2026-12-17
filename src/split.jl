@@ -18,23 +18,26 @@ end
 
 Split the edge `(v, w)` at its midpoint (`k`: a simplex that may contain the edge, a hint for the shell). Accepted if
 the insertion is valid (see `evaluate`), no new edge is shorter than `ℓmin` (unless the edge lies on `d - 1` or more
-surfaces, a geometry Edge), no new simplex has a quality below `qmin` and the number of new simplices is at most
-`fdof` times their metric volume in unit simplices (Caplan Alg. 3.5, lines 22, 27, 29). The new vertex lies on the
-surfaces containing the edge and gets the background metric. A split rejected for a short edge sets `ws.swapout`
-(Caplan Alg. 3.5, lines 22–26).
+surfaces, a geometry Edge, or on a curved surface, see `edgerank`), no new simplex has a quality below `qmin` and the
+number of new simplices is at most `fdof` times their metric volume in unit simplices (Caplan Alg. 3.5, lines 22, 27,
+29). The new vertex lies on the surfaces containing the edge (projected onto the curved ones, see `splitpoint`) and
+gets the background metric. A split rejected for a short edge sets `ws.swapout` (Caplan Alg. 3.5, lines 22–26).
 """
 function splitedge!(ws::Workspace, a::Adaptation{d,N,T}, v, w, k = 0; ℓmin = zero(T), qmin = T(-Inf),
                     fdof = T(Inf)) where {d,N,T}
     ws.swapout[] = false
     ws.serial[] || !isempty(ws.freeverts) || return defer!(ws)
     isempty(shell!(ws.cavity, ws, a, v, w, k)) && return false
-    xp = (a.x[v] + a.x[w]) / 2
+    # on a curved surface the midpoint projected onto it, before the metric and the tests see it (see `splitpoint`)
+    xp = splitpoint(a.geometry, ws, a, v, w, (a.x[v] + a.x[w]) / 2)
+    xp === nothing && return false
     Mp, bk = interpolatemetric(a, xp, v, w)
     p = nextvertex(ws, a)
     # the cheap test first, as in Caplan Alg. 3.5 (line 22): the new edges join p to the vertices of the shell. It is
-    # relaxed on geometry Edges (Caplan p. 57), edges on d - 1 or more surfaces, which no swap can remove
+    # relaxed on geometry Edges (Caplan p. 57), edges on d - 1 or more surfaces or on a curved one, which no swap can
+    # remove (see `edgerank`)
     if first(edgerange(ws, a, (a.cells[l] for l in ws.cavity), p, xp, Mp)) < ℓmin
-        length(edgesurfaces!(ws, a, v, w)) >= d - 1 || return swapout!(ws)
+        edgerank(a.geometry, a, edgesurfaces!(ws, a, v, w)) >= d - 1 || return swapout!(ws)
     end
     cavity!(ws, a, v, w)
     s = evaluate(ws, a, p, xp, Mp; qmin)

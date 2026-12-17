@@ -245,8 +245,10 @@ comment as `(Caplan eq. 2.17)`.
 
 ## Data layout
 
-`Adaptation{d,N,T}` (internal, `N = d + 1`) holds the working mesh. Removed items are tombstoned and their slots reused
-through the free lists of the workers; output compacts and renumbers.
+`Adaptation{d,N,T,L,G}` (internal, `N = d + 1`, `L = d²`) holds the working mesh. Removed items are tombstoned and
+their slots reused through the free lists of the workers; output compacts and renumbers. Its last field, `geometry::G`,
+is `NoGeometry()` (a singleton of zero size, so the other fields keep their offsets) or the `Geometry` of curved
+boundaries (see "Boundaries").
 
 - **Vertices:** `x::Vector{SVector{d,T}}`, `M::Vector{SMatrix{d,d,T}}` (the metric), `detM::Vector{T}` (its
   determinant, which selects the element metric, Caplan eq. 2.14), `bcell::Vector{Int32}` (the background simplex
@@ -344,7 +346,9 @@ the operators unchanged and serial; only the order in which a pass processes its
 5. `vcell[v]` is a live real simplex containing `v`, and `detM[v]` is `det(M[v])` (up to round-off, see "Performance"),
    for every live vertex.
 6. The volume of each cell tag and the measure of each surface equal their initial values (exact for piecewise planar
-   surfaces, up to round-off); no new cell tags or surfaces appear.
+   surfaces, up to round-off); no new cell tags or surfaces appear. With curved boundaries, this holds for the surfaces
+   that are not exempt and the cell tags without a vertex on a curved surface (see "Boundaries").
+   6b. Every live vertex on a curved surface lies on it (`PROJTOL`).
 7. Every vertex is classified on exactly the surfaces of its incident boundary and interface facets (see
    "Boundaries").
 8. Every simplex is consistently oriented with its neighbors (opposite induced orientations on the shared facet).
@@ -364,10 +368,41 @@ the operators unchanged and serial; only the order in which a pass processes its
   removed by collapsing onto `w` only if `set(v) ⊆ set(w)` and the edge lies on all surfaces of `set(v)`. A new vertex
   on an edge lies on the surfaces that contain the edge (those of the boundary and interface facets of its shell that
   contain it). Smoothing moves a vertex only within its surfaces: it uses only neighbors whose set contains its own.
-- **Geometry:** for a planar tag, staying on the tag's facets keeps the boundary exact. Curved tags need
-  `project(tag, x)`, a user function that returns the closest point on that surface; ridges are handled by projecting
-  alternately until converged. Without it, curved boundaries keep the input polygon (no geometry error is introduced,
-  but none is removed either).
+- **Geometry:** for a planar tag, staying on the tag's facets keeps the boundary exact, and conservation (invariant 6)
+  enforces it. Without `project`, curved boundaries keep the input polygon (no geometry error is introduced, but none is
+  removed either). Curved tags (`adapt(...; project, curved)`, `geometry.jl`) need `project(tag, x)`, a user function
+  that returns a point of that surface near `x`: idempotent, pure and thread-safe. This is the reduced version of the
+  design (`notes/projection_design.md` of the A1 paper; a later full version may add parametrizations and coarsening):
+  - A split of an edge on curved surfaces puts the new vertex at the projected midpoint. On a ridge, the projections
+    onto the surfaces of the edge alternate (planar ones onto their plane, computed from their facets) until a sweep
+    moves the point by at most `PROJTOL` (`1e-8` times the bounding box diagonal of the input), for at most `MAXPROJ`
+    sweeps; one surface takes one projection. The split is rejected if that fails, if the point moves by more than half
+    the edge or if the cavity is not visible from it.
+  - Smoothing takes the step in the tangent space of the chords (as for planar surfaces) and projects the result; a
+    failed projection halves the step.
+  - Collapses and swaps that change facets of a curved tag are rejected (`fits`: the re-insertion vertex is an existing
+    vertex at its position). Edges on a curved surface count as geometry Edges (`edgerank`): they are not swapped, and
+    their splits are not rejected for short edges, since the swap-out that would follow is rejected as well, and the
+    edge stayed a long chord (cylinder, `h = 0.2`, the last of 4 adaptations: 83 of 118 long curved edges blocked so
+    before the change). Curved boundaries are therefore refined but never coarsened below the resolution of the input.
+  - Conservation is waived per cavity, where the cavity contains a ghost of a curved tag: there, the volume changes of
+    the cell tags and the measure changes of the exempt surfaces (the curved ones, and planar ones sharing a ridge with
+    a curved one, whose measure moves with the ridge) are not tested. In their place, every new boundary facet must be
+    within 45° (`FOLDCOS`, Mmg's ridge angle) of the facet it replaces (no fold), and a smoothing move must not increase
+    the largest distance of a facet centroid from the curved surface in its cavity. Without the last test, smoothing
+    turned boundary facets into chords that no split could bring back (the projected midpoint was not visible from the
+    shell): on the cylinder at `h = 0.1`, a Hausdorff distance of 0.23 instead of 0.0025. Other cavities keep the
+    full test, so planar tags that do not meet a curved one stay exact. A waiver of whole faces (simpler) would have
+    given up exactness on all faces of a box with one curved side, for no saving: the per-cavity test is one scan of
+    the cavity, made only in the `Geometry` method.
+  - Input: every vertex on a curved tag must lie on its surface within `PROJTOL` (an `ArgumentError` names the vertex
+    and its distance); a planar tag that meets a curved one must be planar (checked; else it must be declared curved).
+  - Zero cost without `project`: every hook (`splitpoint`, `surfacemove`, `fits`, `edgerank`, `checkgeometry`) has a
+    `NoGeometry` method that returns a value the caller has anyway, so the default path compiles to the same code as
+    before (`tools/irdiff.jl` compares the optimized typed IR of everything `adapt!` reaches; `test/geometry.jl` checks
+    that the hooks compile to a single return and that the field offsets are unchanged). Write a new hook the same
+    way: a `NoGeometry` method that returns an argument or `nothing` can leave a placeholder statement in the IR,
+    returning an SSA value of the caller (such as `ws.tagvolume`) does not.
 - Feature detection by angle is not done: put every ridge between different tags. For space-time meshes of
   `Ω × [0, T]` the time faces and the lateral surface are different tags anyway.
 
@@ -380,7 +415,8 @@ the operators unchanged and serial; only the order in which a pass processes its
   `SVector`s, `Int32` vertex numbers and tags, the metric interpolated at the output vertices and `stats`
   (`AdaptStats`: time, operations, swapouts and cells of every pass). `threads` is the number of workers (see
   "Parallel adaptation"). `kwargs` are those of `adapt!`: `ℓ0`, `fdof`, `swapout`, `qsplit`, `qcollapse`, `ℓmax`,
-  `debug`. Type-stable for `SVector` input. Planned: `project` for curved boundaries (roadmap item 7).
+  `debug`. Type-stable for `SVector` input. `project` and `curved`: curved boundary tags and their projection
+  `project(tag::Int32, x::SVector{d}) -> SVector{d}` (see "Boundaries"), called concurrently by all workers.
 - `check(x, cells; cell_tags, facets, facet_tags)`: validity of an input or output mesh.
 - Metric utilities: `implied_metric(x, cells)`, `limit_metric(M, Mimplied; href)` (Alg. 3.7), `intersect_metric(A, B)`
   (of two static metrics) and `gradate_metric(x, cells, metric; β = 1.5)` (Alauzet's metric-space gradation). The plan
@@ -479,4 +515,19 @@ tags and names carried over, and solution transfer by P1 interpolation (`evaluat
    1.5 times that of one thread (rebuilt cavities, candidates prepared again after their cavity changed, the lower clock
    and shared caches of 16 busy cores), and workers wait at the barrier for about a sixth of the time. 32 to 96
    candidates per worker and round differ by a few percent.
-7. Later, by demand: curved boundaries through `project`, moving space-time domains.
+7. **Curved boundaries** (reduced version done, 2026-12-17; see "Boundaries"): `project` per curved tag; splits and
+   smoothing on the surfaces, no collapses or swaps of curved facets, conservation waived per cavity. Measured
+   (`test/geometry.jl`; isotropic size `h`, 4 limited adaptations from a mapped Kuhn mesh, one thread), the volume
+   error and the Hausdorff distance of the boundary (facet centroids and vertices) from the surface, for `h` halved
+   twice, and in brackets the input polygon: disk (`h = 0.2`): volume 0.025, 0.0042, 0.0012 (0.088), distance 0.0077,
+   0.0017, 0.00058 (0.027); ball (`h = 0.4`): 0.23, 0.055, 0.015 (0.98), 0.040, 0.0098, 0.0027 (0.14); cylinder
+   (`h = 0.4`): 0.076, 0.018, 0.0046 (0.31), 0.038, 0.0092, 0.0025 (0.076); the rotating square 2D+t (`h = 0.4`,
+   helicoidal sides, where volume errors of either sign cancel): distance 0.023, 0.0067, 0.0018 (0.026); the rotating
+   cube 3D+t (`h = 0.5, 0.35, 0.25`, 2 adaptations): 0.067, 0.041, 0.032 (0.058). The cost of the projection is small
+   (one thread, untimed sanity runs): the faces of the unit cube declared curved with exact plane projections, against
+   the planar default, 2.45 against 2.45 µs per output cell in 2D, 12.2 against 11.1 in 3D and 27.2 against 28.3 in 4D
+   (the operations differ: no collapses or swaps on the faces); a ball of 0.3M tetrahedra, 10.3 against 10.5 µs.
+   Without `project`, the compiled default path is unchanged (`tools/irdiff.jl`: 414 method instances, `d = 2, 3, 4`)
+   and the outputs are bit for bit those of f6907de (`tools/bitidentity.jl`, 1 and 4 threads). Code: 1893 → 2027
+   lines. Open: moving space-time domains beyond a rotating box, coarsening along curved surfaces, a parametrization for
+   CAD surfaces.

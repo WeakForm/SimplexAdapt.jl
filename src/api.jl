@@ -86,7 +86,17 @@ simplices of good quality in it. Its metric is the input metric interpolated at 
   per vertex.
 - `cell_tags`: an integer per cell (subdomains; their interfaces are preserved like boundaries), by default 0.
 - `facets` (as `cells`, with `d` vertices) and `facet_tags`: tags of boundary facets; untagged ones get tag 0. The
-  boundary of every tag must be planar (piecewise planar boundaries need a tag per plane).
+  boundary of every tag must be planar (piecewise planar boundaries need a tag per plane), unless it is curved.
+- `project` and `curved`: curved boundaries. `curved` holds the boundary tags whose surfaces are curved, and
+  `project(tag::Int32, x::SVector{d})` returns the point of the surface of `tag` nearest to `x`, as an `SVector{d}` of
+  the coordinate type (it need not be the closest one, but it must be idempotent and move a point near the surface by
+  about its distance to it). All workers call it concurrently: it must be pure and thread-safe (no shared mutable
+  state, the same result for the same input). Splits put their new vertex onto the surfaces of the edge, smoothing
+  moves vertices along them; collapses and swaps that would change facets of a curved tag are rejected, so curved
+  boundaries are refined, not coarsened. Where surfaces meet (ridges), points are projected onto them alternately; a
+  planar tag that meets a curved one must be planar (its plane is computed). Every input vertex on a curved tag must
+  lie on its surface, up to `1e-8` times the bounding box diagonal (else an `ArgumentError` names the vertex and its
+  distance). Without `project`, the boundary is kept exactly as given.
 - `frozen`: vertices that are neither moved nor removed (a mask or vertex numbers). Vertices on `d` or more surfaces
   (boundary tags and interfaces), such as the corners of a box, are always kept.
 - `threads`: the number of workers, by default the number of Julia threads. The result is deterministic for a fixed
@@ -117,9 +127,9 @@ count(l -> 1 / √2 <= l <= √2, ℓ) / length(ℓ)                  # the frac
 ```
 """
 function adapt(x, cells, metric; cell_tags = nothing, facets = nothing, facet_tags = nothing, frozen = nothing,
-               threads = Threads.nthreads(), kwargs...)
+               project = nothing, curved = (), threads = Threads.nthreads(), kwargs...)
     # renumbered along the Hilbert curve for memory locality (the output is numbered anew anyway)
-    a = renumber!(Adaptation(vertexvector(x), cells, metric; cell_tags, facets, facet_tags, frozen))
+    a = renumber!(Adaptation(vertexvector(x), cells, metric; cell_tags, facets, facet_tags, frozen, project, curved))
     stats = adapt!(Workers(a, threads), a; kwargs...)
     return merge(extract(a), (; stats))
 end

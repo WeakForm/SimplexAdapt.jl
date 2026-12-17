@@ -106,7 +106,13 @@ vertices. The dimension `d ≥ 2` is that of the coordinates; 3D and 4D meshes t
 - `cell_tags`: an integer per cell, for subdomains. The interfaces between them are kept like boundaries.
 - `facets` and `facet_tags`: tags of boundary facets (as `cells`, with `d` vertices); untagged boundary facets get tag
   0. The boundary of every tag must be planar: a piecewise planar boundary needs a tag per plane, the polygon of a
-  curved boundary a tag per facet.
+  curved boundary a tag per facet, unless the tag is curved.
+- `project` and `curved`: curved boundaries. `curved` lists boundary tags whose surfaces are curved, and
+  `project(tag, x)` returns a point of the surface of `tag` near `x` (an `SVector{d}`; it must be idempotent, pure and
+  thread-safe, since all workers call it). Splits put their new vertex onto the surface and smoothing moves vertices
+  along it; collapses and swaps that would change facets of a curved tag are rejected, so curved boundaries are refined
+  but not coarsened. The input vertices on a curved tag must lie on its surface. A planar tag that meets a curved one
+  must be planar. Without `project`, every boundary is kept exactly as given.
 - `frozen`: vertices that are neither moved nor removed, as a mask or vertex numbers. Vertices on `d` or more surfaces
   (boundary tags and interfaces), such as the corners of a box, are always kept.
 - `threads`: the number of workers (see [Threads and determinism](@ref)).

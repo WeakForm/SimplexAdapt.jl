@@ -21,7 +21,8 @@ Swap the edge `(v, w)` (`k`: a simplex that may contain the edge, a hint for the
 vertex `p` of the shell, other than `v` and `w`, whose star has the best worst quality (Caplan Alg. 3.3). Accepted if
 that quality exceeds `q0`, the edges at `p` stay within `[ℓmin, ℓmax]` (the edge length range of the mesh, so that
 swaps never widen it) and the insertion is valid (see `evaluate`). Geometry hierarchy (Caplan p. 51): `p` must lie on
-every surface containing the edge, and edges on `d - 1` or more surfaces (Caplan's geometry Edges) are not swapped.
+every surface containing the edge, and edges on `d - 1` or more surfaces (Caplan's geometry Edges) or on a curved
+surface (see `edgerank`) are not swapped.
 `swapshell!(ws, a, v, w, q0, ℓmin, ℓmax, improve = 1)` does the same for the shell of the edge in `ws.cavity`, and
 requires a quality above `improve * q0`.
 """
@@ -33,7 +34,7 @@ function swapshell!(ws::Workspace, a::Adaptation{d,N,T}, v, w, q0, ℓmin, ℓma
     cavity!(ws, a, v, w)
     # a shell of one cell tag without ghosts has no boundary or interface facets: its edge lies on no surface
     surfaces = ws.uniform[] ? empty!(ws.set) : edgesurfaces!(ws, a, v, w)
-    length(surfaces) >= d - 1 && return false                      # no swap along a geometry Edge (Caplan p. 51)
+    edgerank(a.geometry, a, surfaces) >= d - 1 && return false     # no swap along a geometry Edge (Caplan p. 51)
     candidates = empty!(ws.candidates)                              # every vertex of N(C) once
     reset!(ws.vmarks, length(a.x))
     for l in ws.cavity, p in a.cells[l]

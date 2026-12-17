@@ -6,13 +6,14 @@ const FREE = Int32(-1)            # first vertex of a free simplex slot
 const BOUNDARY = typemin(Int32)   # first entry of the surface key of a boundary tag
 
 """
-    Adaptation{d,N,T,L}
+    Adaptation{d,N,T,L,G}
 
 Working state of one adaptation (internal; see CONTRIBUTING.md, "Data layout"). Surfaces are the geometric entities
 vertices can be classified on: `(BOUNDARY, t)` for boundary tag `t`, `(a, b)` with `a < b` for the interface between
 cell tags `a` and `b`. `geosets[geo[v]]` is the sorted set of surfaces vertex `v` lies on; `geosets[1]` is empty.
+`geometry` is `NoGeometry()` for planar boundaries, or the `Geometry` of curved ones (see `geometry.jl`).
 """
-struct Adaptation{d,N,T,L}
+struct Adaptation{d,N,T,L,G}
     x::Vector{SVector{d,T}}
     M::Vector{SMatrix{d,d,T,L}}
     detM::Vector{T}                  # det(M[v]), for the element metric (Caplan eq. 2.14)
@@ -35,6 +36,7 @@ struct Adaptation{d,N,T,L}
     blogM::Vector{SMatrix{d,d,T,L}}
     cellmeasure::Dict{Int32,T}       # reference volume per cell tag
     surfmeasure::Vector{T}           # reference measure per surface
+    geometry::G                      # last: `NoGeometry` has zero size, so the other fields keep their offsets
 end
 
 isfree(c) = c[1] == FREE
@@ -114,17 +116,18 @@ function neighbors(cells::AbstractVector{SVector{N,Int32}}, live = trues(length(
 end
 
 """
-    Adaptation(x, cells, metric; cell_tags, facets, facet_tags, frozen)
+    Adaptation(x, cells, metric; cell_tags, facets, facet_tags, frozen, project, curved)
 
 Closed adaptation state of the mesh with vertex coordinates `x` (vector of `SVector{d}`), simplices `cells` (vector of
 `SVector{d+1}` or `(d + 1) × n` matrix of vertex indices, any orientation) and one symmetric positive definite
 `metric` per vertex (vector of `d × d` matrices; the identity if `nothing`). `facets` (as `cells`, with `d` vertices)
 with `facet_tags` tag boundary facets (vertex order does not matter); untagged boundary facets get tag 0, untagged
 cells tag 0. `frozen` vertices (a mask or vertex numbers) are never moved or removed; corners (vertices on `d` or more
-surfaces) are frozen as well. Invalid input raises an `ArgumentError` naming the problem.
+surfaces) are frozen as well. The boundary tags `curved` are curved surfaces with the projection `project` (see
+`withgeometry`). Invalid input raises an `ArgumentError` naming the problem.
 """
 function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = nothing, facets = nothing,
-                    facet_tags = nothing, frozen = nothing) where {d,T}
+                    facet_tags = nothing, frozen = nothing, project = nothing, curved = ()) where {d,T}
     d >= 2 || throw(ArgumentError("meshes in ℝ^$d are not supported: the dimension must be at least 2"))
     N, nv = d + 1, length(x)
     simplices = cellvector(cells, Val(N), nv, "cells")
@@ -175,16 +178,16 @@ function Adaptation(x::AbstractVector{SVector{d,T}}, cells, metric; cell_tags = 
     fixed .|= length.(sets) .>= d
 
     # the real simplices come first in `cs`, so background and working simplex numbers agree: bcell = vcell
-    a = Adaptation{d,N,T,d * d}(collect(x), M, threadedmap(v -> det(M[v]), T, nv), copy(vcell), geo, vcell,
+    a = Adaptation{d,N,T,d * d,NoGeometry}(collect(x), M, threadedmap(v -> det(M[v]), T, nv), copy(vcell), geo, vcell,
                                 Vector{Bool}(fixed), cs, nbr, tag, fill(T(NaN), length(cs)), zeros(Int, length(cs)),
                                 Ref(0), zeros(Int, nv), surfaces, geosets, collect(x), rc, bnbr,
-                                threadedmap(v -> spdlog(M[v]), eltype(M), nv), Dict{Int32,T}(), T[])
+                                threadedmap(v -> spdlog(M[v]), eltype(M), nv), Dict{Int32,T}(), T[], NoGeometry())
     copyto!(a.quality, threadedmap(k -> cellquality(a, cs[k]), T, length(rc)))
 
     cm, sm = measures(a)
     merge!(a.cellmeasure, cm)
     append!(a.surfmeasure, sm)
-    return a
+    return withgeometry(a, project, curved)
 end
 
 # key of the surface carried by a facet between simplices with tags ta, tb that are ghosts if ga, gb; or nothing
@@ -307,6 +310,7 @@ function check(a::Adaptation{d,N,T}; rtol = 1e-10) where {d,N,T}
             bad("vcell of vertex $v is $k, which is no live real simplex containing it")
     end
     cm, sm = measures(a)
+    checkgeometry(a.geometry, a, cm, sm)         # curved surfaces: on them, and the measures they change (6b, 6)
     for (t, m) in a.cellmeasure
         isapprox(get(cm, t, zero(T)), m; rtol) || bad("volume of cell tag $t is $(get(cm, t, zero(T))), expected $m")
     end
