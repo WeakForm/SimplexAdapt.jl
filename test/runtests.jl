@@ -142,5 +142,7 @@ end
     include("swap.jl")
     include("smooth.jl")
     include("adapt.jl")
+    include("gradation.jl")
     include("parallel.jl")
+    include("geometry.jl")
 end

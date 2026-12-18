@@ -543,8 +543,8 @@ end
 
 Geometric fidelity of the insertion: the real volume removed equals the volume inserted per cell tag, and the measure
 of every surface (boundary tag or cell tag interface) is unchanged, up to the relative tolerance `GEOTOL`. This keeps
-planar boundaries and interfaces exact. Needs `connect!`. Only facets containing `p` or inside `C` change: the
-facets of `∂C` without `p` keep both sides.
+planar boundaries and interfaces exact; where a cavity touches a curved surface, `fits` replaces part of it. Needs
+`connect!`. Only facets containing `p` or inside `C` change: the facets of `∂C` without `p` keep both sides.
 """
 function conserves(ws::Workspace{d,N,T}, a::Adaptation, p, xp) where {d,N,T}
     # one cell tag without ghosts: a valid star fills C exactly, and no surface facet changes
@@ -579,7 +579,10 @@ function conserves(ws::Workspace{d,N,T}, a::Adaptation, p, xp) where {d,N,T}
             addsurface!(ws, a, s, μ) || return false
         end
     end
-    all(e -> abs(e[2]) <= GEOTOL * e[3], ws.tagvolume) || return false
+    # the volume changes to test (none where a curved surface moves), or nothing if the geometry rejects (see `fits`)
+    tagvolume = fits(a.geometry, ws, a, p, xp)
+    tagvolume === nothing && return false
+    all(e -> abs(e[2]) <= GEOTOL * e[3], tagvolume) || return false
     return all(j -> abs(ws.surfchange[j]) <= GEOTOL * ws.surfscale[j], eachindex(ws.surfchange))
 end
 

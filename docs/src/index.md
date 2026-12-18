@@ -106,7 +106,13 @@ vertices. The dimension `d ≥ 2` is that of the coordinates; 3D and 4D meshes t
 - `cell_tags`: an integer per cell, for subdomains. The interfaces between them are kept like boundaries.
 - `facets` and `facet_tags`: tags of boundary facets (as `cells`, with `d` vertices); untagged boundary facets get tag
   0. The boundary of every tag must be planar: a piecewise planar boundary needs a tag per plane, the polygon of a
-  curved boundary a tag per facet.
+  curved boundary a tag per facet, unless the tag is curved.
+- `project` and `curved`: curved boundaries. `curved` lists boundary tags whose surfaces are curved, and
+  `project(tag, x)` returns a point of the surface of `tag` near `x` (an `SVector{d}`; it must be idempotent, pure and
+  thread-safe, since all workers call it). Splits put their new vertex onto the surface and smoothing moves vertices
+  along it; collapses and swaps that would change facets of a curved tag are rejected, so curved boundaries are refined
+  but not coarsened. The input vertices on a curved tag must lie on its surface. A planar tag that meets a curved one
+  must be planar. Without `project`, every boundary is kept exactly as given.
 - `frozen`: vertices that are neither moved nor removed, as a mask or vertex numbers. Vertices on `d` or more surfaces
   (boundary tags and interfaces), such as the corners of a box, are always kept.
 - `threads`: the number of workers (see [Threads and determinism](@ref)).
@@ -189,10 +195,34 @@ for _ in 1:10
 end
 ```
 
-SimplexAdapt does not limit the gradation of a metric, the rate at which the requested size changes in space:
-`limit_metric` limits the step from the mesh to the target, not the variation of the target. Where the size changes
-faster than a mesh can follow, the edges can only approximate unit length; bound the sizes and their variation when
-building the metric, as `layer` does.
+`limit_metric` limits the step from the mesh to the target, not the variation of the target in space: that is the
+gradation of the metric, below.
+
+## Gradation and intersection
+
+Where the requested size changes faster than a mesh can follow, as across the jump of a layer, the edges can only
+approximate unit length and the simplices in between are poorly shaped. [`gradate_metric`](@ref) refines the metric
+there so that the size grows by at most a factor `1 + ln β` per edge of unit length (about 1.4 for the default
+`β = 1.5`), in every direction (Alauzet's metric-space gradation): a vertex with a fine size asks its neighbors for
+that size grown along the edge, with the shape of its metric kept. The result is never coarser than the input. Grade
+the target before limiting it:
+
+```julia
+jump(p) = abs(n ⋅ p - 1 / √2) < 0.01 ? n * n' / 0.002^2 + t * t' / 0.05^2 : isotropic(0.05)
+mesh = (; x, cells, facets, facet_tags)
+for _ in 1:10
+    M = limit_metric(gradate_metric(mesh.x, mesh.cells, jump.(mesh.x)), implied_metric(mesh.x, mesh.cells))
+    global mesh = adapt(mesh.x, mesh.cells, M; mesh.facets, mesh.facet_tags)
+end
+```
+
+[`intersect_metric`](@ref) combines two metrics at a point into one that is at least as fine as both in every
+direction and, in their common principal directions, no finer than the finer of the two: for example a size requested
+by a solution and a bound from the geometry:
+
+```julia
+intersect_metric(layer(SVector(0.5, 0.5)), isotropic(0.01))
+```
 
 ## Threads and determinism
 

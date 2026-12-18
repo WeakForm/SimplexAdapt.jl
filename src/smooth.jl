@@ -8,11 +8,11 @@ const HALVINGS = 3       # a rejected step is halved up to this many times
     smoothvertex!(ws, a, p; qmin = 0.4) -> Bool
 
 Move vertex `p` by a Newton step on the anisotropic ODT energy of its ball (see `odtstep`), restricted to the tangent
-space of its planar surfaces, halved up to `HALVINGS` times on rejection. A move is accepted if the ball of `p` stays
-visible and geometry-conserving (see `evaluate`; for a ball of one cell tag without ghosts, visibility and the quality
-floor decide, see `moveball!`) and no simplex of it gets a quality below both `qmin` and the worst quality of the
-ball before the move; the metric is re-interpolated at the new position. Frozen vertices never move. The topology is
-not modified (Caplan Alg. 3.1): the star of `p` is its ball.
+space of its surfaces (and projected onto the curved ones, see `surfacemove`), halved up to `HALVINGS` times on
+rejection. A move is accepted if the ball of `p` stays visible and geometry-conserving (see `evaluate`; for a ball of
+one cell tag without ghosts, visibility and the quality floor decide, see `moveball!`) and no simplex of it gets a
+quality below both `qmin` and the worst quality of the ball before the move; the metric is re-interpolated at the new
+position. Frozen vertices never move. The topology is not modified (Caplan Alg. 3.1): the star of `p` is its ball.
 """
 function smoothvertex!(ws::Workspace, a::Adaptation{d,N,T}, p; qmin = T(0.4)) where {d,N,T}
     a.frozen[p] && return false
@@ -26,7 +26,9 @@ function smoothvertex!(ws::Workspace, a::Adaptation{d,N,T}, p; qmin = T(0.4)) wh
     # reads (`disjoint!`), is left empty, and it has no outer simplices (see `outer!`)
     interior ? (empty!(ws.boundary); ws.outer[] = false) : cavity!(ws, a, p)
     for _ in 0:HALVINGS
-        x̃ = xp + Δ
+        # on curved surfaces the step projected onto them, halved if that fails (see `surfacemove`)
+        x̃ = surfacemove(a.geometry, a, p, xp + Δ, Δ)
+        x̃ === nothing && (Δ /= 2; continue)
         x̃ == xp && return false
         M̃, bk = interpolatemetric(a, x̃, p, p)
         if interior ? moveball!(ws, a, p, x̃, M̃, q0) : evaluate(ws, a, p, x̃, M̃; qmin = q0).valid
